@@ -1,0 +1,248 @@
+// Prisma schema for Agent Collaboration Canvas.
+// See docs/technical-design.md §5 for the conceptual data model.
+//
+// NOTE: SQLite (used for local dev) does not support Prisma's native `Json`
+// type. All structured fields are stored as JSON-encoded `String`s and are
+// parsed/validated by Zod schemas at the repository boundary. When migrating
+// to PostgreSQL, these can be changed to `Json` with no behavior change.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ────────────────────────────────────────────────────────────────
+// User — tenant (fake login, password always 123456)
+// ────────────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  avatar    String?
+  createdAt DateTime @default(now())
+  canvases  Canvas[]
+}
+
+// ────────────────────────────────────────────────────────────────
+// Canvas — top-level workspace
+// ────────────────────────────────────────────────────────────────
+
+model Canvas {
+  id        String   @id @default(cuid())
+  title     String
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  version   Int      @default(1)
+  metadata  String   @default("{}") // JSON-encoded CanvasMetadata
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  objects     CanvasObject[]
+  regions     Region[]
+  relations   Relation[]
+  annotations Annotation[]
+  selections  SelectionSnapshot[]
+  outputs     Output[]
+  agentRuns   AgentRun[]
+
+  @@index([ownerId])
+}
+
+// ────────────────────────────────────────────────────────────────
+// Object — anything placed on the canvas
+// ────────────────────────────────────────────────────────────────
+
+model CanvasObject {
+  id        String   @id @default(cuid())
+  canvasId  String
+  canvas    Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  content   String   // JSON-encoded ObjectContent
+  position  String   // JSON-encoded Position
+  style     String?  // JSON-encoded ObjectStyle
+  metadata  String   @default("{}") // JSON-encoded ObjectMetadata
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([canvasId])
+  @@index([type])
+}
+
+// ────────────────────────────────────────────────────────────────
+// Region — a logical grouping of objects / nested regions
+// ────────────────────────────────────────────────────────────────
+
+model Region {
+  id              String   @id @default(cuid())
+  canvasId        String
+  canvas          Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  title           String
+  memberObjectIds String   @default("[]") // JSON-encoded string[]
+  memberRegionIds String   @default("[]") // JSON-encoded string[]
+  position        String   // JSON-encoded Position
+  style           String?  // JSON-encoded RegionStyle
+  metadata        String   @default("{}") // JSON-encoded RegionMetadata
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([canvasId])
+}
+
+// RegionMember removed — members are stored as JSON string arrays on Region.
+// This matches the DSL shape directly and is sufficient for MVP scale.
+
+// ────────────────────────────────────────────────────────────────
+// Relation — semantic edge between two objects
+// ────────────────────────────────────────────────────────────────
+
+model Relation {
+  id           String   @id @default(cuid())
+  canvasId     String
+  canvas       Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  fromObjectId String
+  toObjectId   String
+  type         String
+  label        String?
+  metadata     String   @default("{}") // JSON-encoded
+  createdAt    DateTime @default(now())
+
+  @@index([canvasId])
+  @@index([fromObjectId])
+  @@index([toObjectId])
+  @@index([type])
+}
+
+// ────────────────────────────────────────────────────────────────
+// Annotation — executable context attached to any target
+// ────────────────────────────────────────────────────────────────
+
+model Annotation {
+  id                   String   @id @default(cuid())
+  canvasId             String
+  canvas               Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  target               String   // JSON-encoded AnnotationTarget
+  intent               String   // JSON-encoded AnnotationIntent
+  status               String   @default("pending")
+  persistent           Boolean  @default(false)
+  createdBy            String   @default("user_local")
+  resolvedByAgentRunId String?
+  resolvedByAgentRun   AgentRun? @relation("ResolvedByAgentRun", fields: [resolvedByAgentRunId], references: [id], onDelete: SetNull)
+  metadata             String   @default("{}") // JSON-encoded
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([canvasId])
+  @@index([status])
+  @@index([persistent])
+  @@index([resolvedByAgentRunId])
+}
+
+// ────────────────────────────────────────────────────────────────
+// SelectionSnapshot — frozen context used by an agent run
+// ────────────────────────────────────────────────────────────────
+
+model SelectionSnapshot {
+  id            String   @id @default(cuid())
+  canvasId      String
+  canvas        Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  objectIds     String   @default("[]") // JSON-encoded string[]
+  regionIds     String   @default("[]") // JSON-encoded string[]
+  annotationIds String   @default("[]") // JSON-encoded string[]
+  imageRegions  String   @default("[]") // JSON-encoded ImageRegionRef[]
+  snapshot      String   @default("{}") // JSON-encoded full snapshot
+  createdAt     DateTime @default(now())
+
+  agentRuns AgentRun[]
+
+  @@index([canvasId])
+}
+
+// ────────────────────────────────────────────────────────────────
+// AgentProfile — config for a specialized agent
+// ────────────────────────────────────────────────────────────────
+
+model AgentProfile {
+  id             String   @id @default(cuid())
+  name           String
+  role           String
+  description    String
+  capabilities   String   @default("[]") // JSON-encoded string[]
+  inputTypes     String   @default("[]") // JSON-encoded ObjectType[]
+  outputTypes    String   @default("[]") // JSON-encoded OutputType[]
+  defaultActions String   @default("[]") // JSON-encoded string[]
+  systemPrompt   String
+  outputSchemaId String
+  model          String   @default("gpt-4o-mini")
+  temperature    Float    @default(0.7)
+  metadata       String   @default("{}") // JSON-encoded
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  agentRuns AgentRun[]
+
+  @@unique([role])
+}
+
+// ────────────────────────────────────────────────────────────────
+// AgentRun — one execution of an agent
+// ────────────────────────────────────────────────────────────────
+
+model AgentRun {
+  id             String   @id @default(cuid())
+  canvasId       String
+  canvas         Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  agentId        String?
+  selectionId    String
+  selection      SelectionSnapshot @relation(fields: [selectionId], references: [id], onDelete: Restrict)
+  annotationId   String?
+  understanding  String?  // JSON-encoded AgentUnderstanding
+  contextSummary String?  // JSON-encoded AgentContextSummary
+  status         String   @default("pending")
+  progress       String   @default("[]") // JSON-encoded RunProgressEntry[]
+  steps          String   @default("[]") // JSON-encoded RunStep[]
+  plan           String?  // JSON-encoded ExecutionPlan
+  error          String?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  agent               AgentProfile? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  output              Output?       @relation
+  resolvedAnnotations Annotation[]  @relation("ResolvedByAgentRun")
+
+  @@index([canvasId])
+  @@index([agentId])
+  @@index([status])
+}
+
+// ────────────────────────────────────────────────────────────────
+// Output — agent-produced artifact
+// ────────────────────────────────────────────────────────────────
+
+model Output {
+  id                 String   @id @default(cuid())
+  canvasId           String
+  canvas             Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  agentRunId         String   @unique
+  agentRun           AgentRun @relation(fields: [agentRunId], references: [id], onDelete: Restrict)
+  source             String   // JSON-encoded OutputSource
+  type               String
+  title              String
+  content            String   // JSON-encoded OutputContent
+  status             String   @default("draft")
+  parentOutputId     String?
+  relationsGenerated String   @default("[]") // JSON-encoded string[]
+  metadata           String   @default("{}") // JSON-encoded
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([canvasId])
+  @@index([status])
+  @@index([type])
+}

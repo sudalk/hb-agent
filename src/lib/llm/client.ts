@@ -1,0 +1,553 @@
+// LLM client — wires up the OpenAI-compatible relay API.
+//
+// The relay (https://www.inroi.shop/v1) exposes:
+//   - POST /chat/completions  → GPT-5.5 chat (supports vision + streaming)
+//   - POST /images/generations → gpt-image-2 image generation
+//   - GET  /models            → list available models
+//
+// Chat and image use **separate API keys** (per the reference implementation):
+//   - Chat:  OPENAI_CHAT_API_KEY / CHAT_API_KEY / OPENAI_API_KEY (fallback)
+//   - Image: OPENAI_IMAGE_API_KEY / IMAGE_API_KEY / OPENAI_API_KEY (fallback)
+//
+// For chat we still use the Vercel AI SDK (`generateObject` / `generateText`)
+// via a custom `createOpenAI({ baseURL, apiKey })` provider, so structured
+// output and tool calls keep working. Image generation uses raw fetch because
+// the AI SDK's image API surface is less stable across relay implementations.
+//
+// Stub mode: if no chat key is configured, chat calls return schema-shaped
+// placeholders so the full loop can be demoed offline. Image calls without an
+// image key return a placeholder URL.
+
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateObject, generateText, type CoreMessage } from "ai";
+import { z } from "zod";
+
+// ────────────────────────────────────────────────────────────────
+// Config
+// ────────────────────────────────────────────────────────────────
+
+const RELAY_BASE_URL = process.env.OPENAI_BASE_URL ?? "https://www.inroi.shop/v1";
+const DEFAULT_CHAT_MODEL = process.env.DEFAULT_LLM_MODEL ?? "gpt-5.5";
+const DEFAULT_IMAGE_MODEL = process.env.DEFAULT_IMAGE_MODEL ?? "gpt-image-2";
+
+function getChatApiKey(): string {
+  return (
+    process.env.OPENAI_CHAT_API_KEY ||
+    process.env.CHAT_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.API_KEY ||
+    ""
+  );
+}
+
+function getImageApiKey(): string {
+  return (
+    process.env.OPENAI_IMAGE_API_KEY ||
+    process.env.IMAGE_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.API_KEY ||
+    ""
+  );
+}
+
+export function llmStubMode(): boolean {
+  return !getChatApiKey();
+}
+
+export function llmImageStubMode(): boolean {
+  return !getImageApiKey();
+}
+
+export function getDefaultChatModel(): string {
+  return DEFAULT_CHAT_MODEL;
+}
+
+export function getDefaultImageModel(): string {
+  return DEFAULT_IMAGE_MODEL;
+}
+
+export function getRelayBaseUrl(): string {
+  return RELAY_BASE_URL;
+}
+
+// ────────────────────────────────────────────────────────────────
+// Provider (for AI SDK)
+// ────────────────────────────────────────────────────────────────
+
+function resolveChatProvider() {
+  const apiKey = getChatApiKey();
+  if (!apiKey) throw new Error("Chat API key not configured (set OPENAI_CHAT_API_KEY)");
+  return createOpenAI({
+    baseURL: RELAY_BASE_URL,
+    apiKey,
+    // The relay expects Bearer auth, which is AI SDK's default.
+    name: "relay",
+  });
+}
+
+function resolveChatModel(modelName: string) {
+  const provider = resolveChatProvider();
+  // `provider(modelName)` is the AI SDK v1 callable syntax.
+  return provider(modelName);
+}
+
+// ────────────────────────────────────────────────────────────────
+// Chat: structured object generation
+// ────────────────────────────────────────────────────────────────
+
+export interface GenerateObjectParams<T> {
+  model?: string;
+  system: string;
+  messages: CoreMessage[];
+  schema: z.ZodType<T>;
+  temperature?: number;
+}
+
+export async function llmGenerateObject<T>(
+  params: GenerateObjectParams<T>,
+): Promise<{ object: T; raw?: string }> {
+  if (llmStubMode()) {
+    return { object: stubObject(params.schema), raw: "[stub mode: no chat key]" };
+  }
+
+  const model = resolveChatModel(params.model ?? DEFAULT_CHAT_MODEL);
+  const schema = params.schema;
+
+    // Try generateObject with mode: "json" first — relay APIs (like inroi.shop)
+  // often don't support function-calling / tool mode, so we use json mode
+  // which relies on response_format: { type: "json_object" } + a schema
+  // description in the prompt.
+  try {
+    const result = await generateObject({
+      model,
+      system: params.system,
+      messages: params.messages,
+      schema,
+      temperature: params.temperature ?? 0.7,
+      maxRetries: 2,
+      mode: "json",
+    });
+    return { object: result.object, raw: JSON.stringify(result.object) };
+  } catch (err) {
+    // Fallback: use generateText with a "return JSON only" instruction,
+    // then parse the response manually. This works with any OpenAI-compatible
+    // API, even those without structured output support.
+    console.warn("[llm] generateObject failed, falling back to generateText:", err instanceof Error ? err.message : String(err));
+
+    // Convert Zod schema to JSON Schema for the prompt
+    const jsonSchema = zodToJsonSchemaSafe(schema);
+    const schemaStr = JSON.stringify(jsonSchema, null, 2);
+
+    // Add a "return JSON" instruction to the last user message
+    const messagesWithInstruction: CoreMessage[] = params.messages.map((m, i) => {
+      if (i === params.messages.length - 1 && m.role === "user") {
+        const content = typeof m.content === "string"
+          ? m.content
+          : Array.isArray(m.content)
+            ? m.content.map((c: { type: string; text?: string }) => c.type === "text" ? c.text ?? "" : "").join("")
+            : "";
+        return {
+          role: "user" as const,
+          content: content + "\n\n# 输出要求\n你必须返回符合以下 JSON Schema 的纯 JSON（不要 markdown 代码块，不要解释，只返回 JSON）：\n\n" + schemaStr,
+        };
+      }
+      return m;
+    });
+
+    const textResult = await generateText({
+      model,
+      system: params.system + "\n\n你必须且只能返回符合 JSON Schema 的 JSON 对象，不要包含任何其他文字。",
+      messages: messagesWithInstruction,
+      temperature: params.temperature ?? 0.7,
+      maxRetries: 2,
+    });
+
+    const text = textResult.text.trim();
+    // Extract JSON from the response (handles ```json ... ``` wrapping)
+    const jsonStr = extractJson(text);
+    if (!jsonStr) {
+      throw new Error(`LLM response is not valid JSON: ${text.slice(0, 200)}`);
+    }
+
+    const parsed = JSON.parse(jsonStr);
+    // Validate with Zod (use .catch to be lenient)
+    const validated = schema.safeParse(parsed);
+    if (validated.success) {
+      return { object: validated.data, raw: text };
+    }
+    // If Zod validation fails, return the raw parsed object (best-effort)
+    console.warn("[llm] Zod validation failed in fallback, returning raw object:", validated.error.issues.slice(0, 3));
+    return { object: parsed as T, raw: text };
+  }
+}
+
+/** Extract the first JSON object from a text that may contain markdown fences. */
+function extractJson(text: string): string | null {
+  // Try direct parse first
+  try {
+    JSON.parse(text);
+    return text;
+  } catch {
+    // continue
+  }
+  // Try extracting from ```json ... ``` or ``` ... ```
+  const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fenceMatch) {
+    try {
+      JSON.parse(fenceMatch[1]);
+      return fenceMatch[1].trim();
+    } catch {
+      // continue
+    }
+  }
+  // Try finding the first { ... } block
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    const candidate = text.slice(start, end + 1);
+    try {
+      JSON.parse(candidate);
+      return candidate;
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────────
+// Chat: free-form text (supports multimodal vision content)
+// ────────────────────────────────────────────────────────────────
+
+export interface GenerateTextParams {
+  model?: string;
+  system: string;
+  messages: CoreMessage[];
+  temperature?: number;
+}
+
+export async function llmGenerateText(params: GenerateTextParams): Promise<string> {
+  if (llmStubMode()) {
+    return "[stub mode] LLM not configured. Set OPENAI_CHAT_API_KEY in .env to enable real generation.";
+  }
+  // For multimodal (image) content, use raw fetch instead of AI SDK — the relay
+  // sometimes returns SSE error streams that AI SDK can't parse.
+  const hasImageContent = params.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((c: { type?: string }) => c.type === "image"),
+  );
+  if (hasImageContent) {
+    return llmGenerateTextRaw(params);
+  }
+  const result = await generateText({
+    model: resolveChatModel(params.model ?? DEFAULT_CHAT_MODEL),
+    system: params.system,
+    messages: params.messages,
+    temperature: params.temperature ?? 0.7,
+  });
+  return result.text;
+}
+
+/** Raw fetch version that handles SSE error streams from the relay. */
+async function llmGenerateTextRaw(params: GenerateTextParams): Promise<string> {
+  const apiKey = getChatApiKey();
+  if (!apiKey) throw new Error("Chat API key not configured");
+
+  // Convert AI SDK message format to OpenAI API format
+  const messages = [
+    ...(params.system ? [{ role: "system", content: params.system }] : []),
+    ...params.messages.map((m) => {
+      if (typeof m.content === "string") {
+        return { role: m.role, content: m.content };
+      }
+      // Convert multimodal content parts
+      const parts = (m.content as Array<{ type: string; text?: string; image?: string }>).map((c) => {
+        if (c.type === "text") return { type: "text", text: c.text ?? "" };
+        if (c.type === "image" && c.image) {
+          // AI SDK uses data URLs directly; OpenAI API wants image_url format
+          return { type: "image_url", image_url: { url: c.image } };
+        }
+        return { type: "text", text: "" };
+      });
+      return { role: m.role, content: parts };
+    }),
+  ];
+
+  const res = await fetch(`${RELAY_BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: params.model ?? DEFAULT_CHAT_MODEL,
+      messages,
+      temperature: params.temperature ?? 0.7,
+    }),
+  });
+
+  // If response is SSE (text/event-stream), parse the error
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.ok || contentType.includes("text/event-stream")) {
+    const text = await res.text().catch(() => "");
+    // Try to extract error from SSE stream
+    const errMatch = text.match(/data:\s*(.+)/);
+    if (errMatch) {
+      throw new Error(`Vision API error: ${errMatch[1].slice(0, 200)}`);
+    }
+    throw new Error(`Vision API HTTP ${res.status}: ${text.slice(0, 200)}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message: string };
+  };
+  if (json.error) throw new Error(`Vision API error: ${json.error.message}`);
+  const content = json.choices?.[0]?.message?.content;
+  if (!content) throw new Error("Vision API returned no content");
+  return content;
+}
+
+// ────────────────────────────────────────────────────────────────
+// Image generation (raw fetch — matches reference implementation)
+// ────────────────────────────────────────────────────────────────
+
+export interface GenerateImageParams {
+  prompt: string;
+  model?: string;
+  size?: "1024x1024" | "512x512" | "256x256" | (string & {});
+  n?: number;
+}
+
+export interface GeneratedImage {
+  url: string;       // local URL if we downloaded/saved; or remote URL
+  remoteUrl?: string; // original remote URL (may expire)
+  revisedPrompt?: string;
+  size: string;
+}
+
+export async function llmGenerateImage(
+  params: GenerateImageParams,
+): Promise<GeneratedImage[]> {
+  if (llmImageStubMode()) {
+    return [{
+      url: "https://placehold.co/1024x1024/png?text=stub+image",
+      revisedPrompt: params.prompt,
+      size: params.size ?? "1024x1024",
+    }];
+  }
+
+  const apiKey = getImageApiKey();
+  const body = {
+    model: params.model ?? DEFAULT_IMAGE_MODEL,
+    prompt: params.prompt,
+    n: params.n ?? 1,
+    size: params.size ?? "1024x1024",
+  };
+
+  const res = await fetch(`${RELAY_BASE_URL}/images/generations`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Image API HTTP ${res.status}: ${text.slice(0, 300)}`);
+  }
+
+  const json = (await res.json()) as {
+    data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
+    error?: { message: string };
+  };
+
+  if (json.error) {
+    throw new Error(`Image API error: ${json.error.message}`);
+  }
+  if (!json.data || json.data.length === 0) {
+    throw new Error("Image API returned no data");
+  }
+
+  // Persist each returned image locally so we can serve it from /uploads.
+  const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
+    storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
+    storeFileFromUrl: (url: string) => Promise<{ url: string }>;
+  };
+
+  const results: GeneratedImage[] = [];
+  for (const item of json.data) {
+    let localUrl: string;
+    if (item.b64_json) {
+      const stored = await storeFileFromBase64(item.b64_json, "image/png");
+      localUrl = stored.url;
+    } else if (item.url) {
+      const stored = await storeFileFromUrl(item.url);
+      localUrl = stored.url;
+    } else {
+      continue;
+    }
+    results.push({
+      url: localUrl,
+      remoteUrl: item.url,
+      revisedPrompt: item.revised_prompt,
+      size: body.size,
+    });
+  }
+
+  return results;
+}
+
+// ────────────────────────────────────────────────────────────────
+// Image editing (image-to-image via /images/edits)
+// ────────────────────────────────────────────────────────────────
+
+export interface EditImageParams {
+  imageBuffer: Uint8Array;   // original image bytes
+  prompt: string;            // edit instruction
+  model?: string;
+  size?: "1024x1024" | "512x512" | "256x256" | (string & {});
+  n?: number;
+  mask?: Uint8Array;         // optional mask for inpainting
+}
+
+export async function llmEditImage(
+  params: EditImageParams,
+): Promise<GeneratedImage[]> {
+  if (llmImageStubMode()) {
+    return [{
+      url: "https://placehold.co/1024x1024/png?text=stub+edit",
+      revisedPrompt: params.prompt,
+      size: params.size ?? "1024x1024",
+    }];
+  }
+
+  const apiKey = getImageApiKey();
+  const formData = new FormData();
+  formData.append("model", params.model ?? DEFAULT_IMAGE_MODEL);
+  formData.append("prompt", params.prompt);
+  formData.append("n", String(params.n ?? 1));
+  formData.append("size", params.size ?? "1024x1024");
+
+  // OpenAI /images/edits expects a file upload
+  const blob = new Blob([Buffer.from(params.imageBuffer)], { type: "image/png" });
+  formData.append("image", blob, "input.png");
+  if (params.mask) {
+    const maskBlob = new Blob([Buffer.from(params.mask)], { type: "image/png" });
+    formData.append("mask", maskBlob, "mask.png");
+  }
+
+  const res = await fetch(`${RELAY_BASE_URL}/images/edits`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: formData,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Image edit API HTTP ${res.status}: ${text.slice(0, 300)}`);
+  }
+
+  const json = (await res.json()) as {
+    data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
+    error?: { message: string };
+  };
+
+  if (json.error) throw new Error(`Image edit API error: ${json.error.message}`);
+  if (!json.data || json.data.length === 0) throw new Error("Image edit API returned no data");
+
+  const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
+    storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
+    storeFileFromUrl: (url: string) => Promise<{ url: string }>;
+  };
+
+  const results: GeneratedImage[] = [];
+  for (const item of json.data) {
+    let localUrl: string;
+    if (item.b64_json) {
+      const stored = await storeFileFromBase64(item.b64_json, "image/png");
+      localUrl = stored.url;
+    } else if (item.url) {
+      const stored = await storeFileFromUrl(item.url);
+      localUrl = stored.url;
+    } else {
+      continue;
+    }
+    results.push({
+      url: localUrl,
+      remoteUrl: item.url,
+      revisedPrompt: item.revised_prompt,
+      size: params.size ?? "1024x1024",
+    });
+  }
+  return results;
+}
+
+// ────────────────────────────────────────────────────────────────
+// Helpers for reading local images into base64 data URLs (for vision)
+// ────────────────────────────────────────────────────────────────
+
+import { promises as fs } from "node:fs";
+import path from "node:path";
+
+/**
+ * Read a local image file (relative URL like /uploads/xxx.png) and return
+ * a base64 data URL. Used to send images to the vision-capable LLM without
+ * requiring a publicly accessible URL.
+ */
+export async function localImageToDataUrl(relativeUrl: string): Promise<string | null> {
+  try {
+    // Only handle local paths
+    if (!relativeUrl.startsWith("/")) return null;
+    const abs = path.join(process.cwd(), "public", relativeUrl);
+    const bytes = await fs.readFile(abs);
+    const ext = path.extname(relativeUrl).slice(1).toLowerCase();
+    const mime = ext === "jpg" ? "image/jpeg" : `image/${ext || "png"}`;
+    const b64 = Buffer.from(bytes).toString("base64");
+    return `data:${mime};base64,${b64}`;
+  } catch {
+    return null;
+  }
+}
+
+function stubObject<T>(schema: z.ZodType<T>): T {
+  const jsonSchema = zodToJsonSchemaSafe(schema);
+  const stubbed = stubValue(jsonSchema, "示例");
+  return stubbed as T;
+}
+
+function stubValue(schema: unknown, label: string): unknown {
+  if (!schema || typeof schema !== "object") return label;
+  const s = schema as Record<string, unknown>;
+  if (s.type === "object" && s.properties) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(s.properties as Record<string, unknown>)) {
+      out[k] = stubValue(v, k);
+    }
+    return out;
+  }
+  if (s.type === "array") {
+    const item = stubValue(s.items, label);
+    return [item];
+  }
+  if (s.type === "string") {
+    if (s.enum && Array.isArray(s.enum)) return (s.enum as unknown[])[0];
+    return label;
+  }
+  if (s.type === "number") return 1;
+  if (s.type === "boolean") return true;
+  if (s.anyOf && Array.isArray(s.anyOf)) {
+    return stubValue((s.anyOf as unknown[])[0], label);
+  }
+  return label;
+}
+
+function zodToJsonSchemaSafe<T>(schema: z.ZodType<T>): unknown {
+  try {
+    const mod = require("zod-to-json-schema");
+    return mod.default ? mod.default(schema) : mod(schema);
+  } catch {
+    return { type: "object", properties: {} };
+  }
+}
