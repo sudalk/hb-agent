@@ -36,6 +36,24 @@ const RELAY_BASE_URL = envValue("OPENAI_BASE_URL") ?? "https://www.inroi.shop/v1
 const DEFAULT_CHAT_MODEL = envValue("DEFAULT_LLM_MODEL") ?? "gpt-5.5";
 const DEFAULT_IMAGE_MODEL = envValue("DEFAULT_IMAGE_MODEL") ?? "gpt-image-2";
 
+// Per-request timeout. gpt-5.5 is a reasoning model — structured generation on
+// a big schema can legitimately take 30-90s, but a *hung* request must not
+// block forever (it would leave the AgentRun stuck in "thinking"). 120s is a
+// safe upper bound; override with LLM_TIMEOUT_MS in env.
+const LLM_TIMEOUT_MS = Number(envValue("LLM_TIMEOUT_MS") ?? "120000");
+// Image generation can take a while (gpt-image-2 ~30-60s, edits up to ~90s).
+const IMAGE_TIMEOUT_MS = Number(envValue("IMAGE_TIMEOUT_MS") ?? "180000");
+
+function getTimeoutSignal(): AbortSignal | undefined {
+  if (!Number.isFinite(LLM_TIMEOUT_MS) || LLM_TIMEOUT_MS <= 0) return undefined;
+  return AbortSignal.timeout(LLM_TIMEOUT_MS);
+}
+
+function getImageTimeoutSignal(): AbortSignal | undefined {
+  if (!Number.isFinite(IMAGE_TIMEOUT_MS) || IMAGE_TIMEOUT_MS <= 0) return undefined;
+  return AbortSignal.timeout(IMAGE_TIMEOUT_MS);
+}
+
 function getChatApiKey(): string {
   return (
     envValue("OPENAI_CHAT_API_KEY") ||
@@ -132,6 +150,7 @@ export async function llmGenerateObject<T>(
       temperature: params.temperature ?? 0.7,
       maxRetries: 2,
       mode: "json",
+      abortSignal: getTimeoutSignal(),
     });
     return { object: result.object, raw: JSON.stringify(result.object) };
   } catch (err) {
@@ -166,6 +185,7 @@ export async function llmGenerateObject<T>(
       messages: messagesWithInstruction,
       temperature: params.temperature ?? 0.7,
       maxRetries: 2,
+      abortSignal: getTimeoutSignal(),
     });
 
     const text = textResult.text.trim();
@@ -249,6 +269,7 @@ export async function llmGenerateText(params: GenerateTextParams): Promise<strin
     system: params.system,
     messages: params.messages,
     temperature: params.temperature ?? 0.7,
+    abortSignal: getTimeoutSignal(),
   });
   return result.text;
 }
@@ -289,6 +310,7 @@ async function llmGenerateTextRaw(params: GenerateTextParams): Promise<string> {
       messages,
       temperature: params.temperature ?? 0.7,
     }),
+    signal: getTimeoutSignal(),
   });
 
   // If response is SSE (text/event-stream), parse the error
@@ -357,6 +379,7 @@ export async function llmGenerateImage(
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify(body),
+    signal: getImageTimeoutSignal(),
   });
 
   if (!res.ok) {
@@ -448,6 +471,7 @@ export async function llmEditImage(
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}` },
     body: formData,
+    signal: getImageTimeoutSignal(),
   });
 
   if (!res.ok) {

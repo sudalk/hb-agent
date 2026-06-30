@@ -11,6 +11,7 @@ import { getAnnotationById } from "@/lib/db/repositories/annotationRepo";
 import { buildAgentContext } from "@/lib/context/builder";
 import { executeGeneratorAndReviewer } from "@/lib/agents/runner";
 import { handler, notFound, badRequest } from "@/lib/api/response";
+import { runInBackground } from "@/lib/cloudflare/env";
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: string }> }) {
   return handler(async () => {
@@ -49,22 +50,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: str
       agent,
     });
 
-    // Fire-and-forget Generator + Reviewer
-    void executeGeneratorAndReviewer({
-      runId,
-      canvasId: run.canvas_id,
-      selectionId: run.selection_id,
-      agent,
-      ctx: builtCtx,
-      triggerAnnotation: annotation ?? undefined,
-    }).catch(async (err) => {
-      console.error("[execute-plan] failed:", err);
-      await updateAgentRun(runId, {
-        status: "failed",
-        error: err instanceof Error ? err.message : String(err),
-        finishedAt: new Date().toISOString(),
-      });
-    });
+    // Fire-and-forget Generator + Reviewer (registered with ctx.waitUntil on
+    // Cloudflare so it survives the HTTP response).
+    runInBackground(
+      executeGeneratorAndReviewer({
+        runId,
+        canvasId: run.canvas_id,
+        selectionId: run.selection_id,
+        agent,
+        ctx: builtCtx,
+        triggerAnnotation: annotation ?? undefined,
+      }),
+      async (err) => {
+        console.error("[execute-plan] failed:", err);
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: err instanceof Error ? err.message : String(err),
+          finishedAt: new Date().toISOString(),
+        });
+      },
+    );
 
     return NextResponse.json({ ok: true, data: { status: "executing" } });
   });

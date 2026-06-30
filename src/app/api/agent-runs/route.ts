@@ -16,6 +16,7 @@ import { buildAgentContext } from "@/lib/context/builder";
 import { executeAgentRun } from "@/lib/agents/runner";
 import { genAgentRunId } from "@/lib/dsl/ids";
 import { handler, parseBody, notFound, badRequest } from "@/lib/api/response";
+import { runInBackground } from "@/lib/cloudflare/env";
 
 const createSchema = z.object({
   canvasId: z.string(),
@@ -72,22 +73,25 @@ export async function POST(req: NextRequest) {
     const isAnnotatedImageEdit = body.mode === "image" && hasSelectedImage;
 
     if (!isAnnotatedImageEdit) {
-      void executeAgentRun({
-        runId,
-        agent,
-        ctx,
-        triggerAnnotation: annotation ?? undefined,
-        canvasId: body.canvasId,
-        selectionId: body.selectionId,
-        mode: body.mode,
-      }).catch(async (err) => {
-        console.error("[agent-run] execution failed:", err);
-        await updateAgentRun(runId, {
-          status: "failed",
-          error: err instanceof Error ? err.message : String(err),
-          finishedAt: new Date().toISOString(),
-        });
-      });
+      runInBackground(
+        executeAgentRun({
+          runId,
+          agent,
+          ctx,
+          triggerAnnotation: annotation ?? undefined,
+          canvasId: body.canvasId,
+          selectionId: body.selectionId,
+          mode: body.mode,
+        }),
+        async (err) => {
+          console.error("[agent-run] execution failed:", err);
+          await updateAgentRun(runId, {
+            status: "failed",
+            error: err instanceof Error ? err.message : String(err),
+            finishedAt: new Date().toISOString(),
+          });
+        },
+      );
     }
 
     return NextResponse.json({ ok: true, data: run });

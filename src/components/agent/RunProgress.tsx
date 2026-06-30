@@ -23,10 +23,15 @@ export function RunProgress({ runId }: { runId: string }) {
   const refreshRun = useCanvasStore((s) => s.refreshRun);
   const run = canvas?.agent_runs.find((r) => r.id === runId);
 
-  // Poll for updates while running
+  // Poll for updates while the run is still doing backend work.
+  // Backend active states: pending → planning → executing.
+  // Once it reaches awaiting_plan_confirmation / awaiting_confirmation the
+  // backend is done (waiting on the user), and succeeded/failed/cancelled are
+  // terminal — in all those cases we can stop polling.
   useEffect(() => {
     if (!run) return;
-    if (run.status !== "running" && run.status !== "confirmed" && run.status !== "pending") return;
+    const isActive = run.status === "pending" || run.status === "planning" || run.status === "executing";
+    if (!isActive) return;
     const interval = setInterval(() => {
       refreshRun(runId);
     }, 2000);

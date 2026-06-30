@@ -21,6 +21,7 @@ import { genAgentRunId } from "@/lib/dsl/ids";
 import { nowIso } from "@/lib/utils/cn";
 import { handler, badRequest, unauthorized } from "@/lib/api/response";
 import { getSession } from "@/lib/auth/session";
+import { runInBackground } from "@/lib/cloudflare/env";
 
 const inputSchema = z.object({
   canvasId: z.string(),
@@ -79,20 +80,24 @@ export async function POST(req: NextRequest) {
       ],
     });
 
-    // Fire-and-forget the slow vision + image edit work
-    void runImageEditInBackground(runId, body.canvasId, selection.id, body.agentId, body.annotationId, body).catch(async (err) => {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.error("[image-edit] background failed:", errMsg);
-      await updateAgentRun(runId, {
-        status: "failed",
-        error: errMsg,
-        finishedAt: nowIso(),
-        progress: [
-          { step: "读取图片", status: "done", started_at: nowIso() },
-          { step: "🔍 Vision 读图", status: "failed", started_at: nowIso(), note: errMsg.slice(0, 100) },
-        ],
-      });
-    });
+    // Fire-and-forget the slow vision + image edit work (registered with
+    // ctx.waitUntil on Cloudflare so it survives the HTTP response).
+    runInBackground(
+      runImageEditInBackground(runId, body.canvasId, selection.id, body.agentId, body.annotationId, body),
+      async (err) => {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.error("[image-edit] background failed:", errMsg);
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: errMsg,
+          finishedAt: nowIso(),
+          progress: [
+            { step: "读取图片", status: "done", started_at: nowIso() },
+            { step: "🔍 Vision 读图", status: "failed", started_at: nowIso(), note: errMsg.slice(0, 100) },
+          ],
+        });
+      },
+    );
 
     return NextResponse.json({ ok: true, data: { runId: run.id, status: "executing" } });
   });
