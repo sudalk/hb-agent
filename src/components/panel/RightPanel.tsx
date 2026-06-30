@@ -683,7 +683,7 @@ export function RightPanel() {
             });
             // Call the image-edit API directly — it creates a run + does vision + image edit
             // (does NOT trigger the 3-role executeAgentRun)
-            const resp = await fetch(`/api/agent-runs/image-edit`, {
+            const createResp = await fetch(`/api/agent-runs/image-edit`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -699,15 +699,39 @@ export function RightPanel() {
                 })),
               }),
             });
-            const result = await resp.json();
-            if (result.ok && (result.data?.id || result.data?.runId)) {
-              // Set as active run + refresh to load the linked output
-              const newRunId = result.data.id ?? result.data.runId;
-              setActiveRunId(newRunId);
-              await refreshRun(newRunId);
-            } else {
-              console.error("image edit failed", result);
+            const createResult = await createResp.json();
+            const newRunId = createResult?.data?.runId ?? createResult?.data?.id;
+            if (!createResult.ok || !newRunId) {
+              console.error("image edit create failed", createResult);
+              return;
             }
+            // Set as active run + refresh so polling kicks in BEFORE the slow
+            // execute call. This is the whole point of the two-step split: the
+            // user sees live progress while the execute request is in flight.
+            setActiveRunId(newRunId);
+            await refreshRun(newRunId);
+
+            // Step 2: synchronously run vision + image edit. This request stays
+            // open for ~45s; polling (started above) shows progress meanwhile.
+            const execResp = await fetch(`/api/agent-runs/${newRunId}/execute-image-edit`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                imageUrl: editorState.imageUrl,
+                annotatedImage,
+                annotations: annotations.map((a) => ({
+                  text: a.text,
+                  x: a.tipX,
+                  y: a.tipY,
+                })),
+              }),
+            });
+            const execResult = await execResp.json();
+            if (!execResult.ok) {
+              console.error("image edit execute failed", execResult);
+            }
+            // Final refresh — picks up the linked Output for the confirm UI.
+            await refreshRun(newRunId);
           } catch (e) {
             console.error("image edit failed", e);
           } finally {
