@@ -4,7 +4,7 @@
 // a workspace". It eagerly loads all child entities so the client can hydrate
 // its Zustand stores in one round trip.
 
-import { prisma } from "@/lib/db/client";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { createCanvas } from "@/lib/dsl/factory";
 import { parseCanvasMetadata, serializeCanvasMetadata } from "@/lib/dsl/serializer";
 import type { CanvasDSL, CanvasMetadata } from "@/lib/dsl/types";
@@ -21,6 +21,61 @@ import { serializeAgentProfile, parseAgentProfile } from "@/lib/dsl/serializer";
 import type { AgentProfile } from "@/lib/dsl/types";
 import { BUILT_IN_AGENTS } from "@/lib/agents/profiles";
 
+type PrismaClient = typeof import("@/lib/db/client")["prisma"];
+
+interface CanvasRow {
+  id: string;
+  title: string;
+  ownerId: string;
+  version: number;
+  metadata: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+async function getPrisma(): Promise<PrismaClient> {
+  const { prisma } = await import("@/lib/db/client");
+  return prisma;
+}
+
+function toDate(value: string | Date | null | undefined): Date {
+  if (value instanceof Date) return value;
+  return value ? new Date(value) : new Date();
+}
+
+function mapCanvasRow(row: CanvasRow): CanvasDSL {
+  return {
+    id: row.id,
+    title: row.title,
+    owner_id: row.ownerId,
+    version: row.version,
+    metadata: parseCanvasMetadata(row.metadata),
+    objects: [],
+    regions: [],
+    relations: [],
+    annotations: [],
+    selections: [],
+    outputs: [],
+    agent_runs: [],
+    created_at: toDate(row.createdAt).toISOString(),
+    updated_at: toDate(row.updatedAt).toISOString(),
+  };
+}
+
+async function d1All<T>(sql: string, ...bindings: unknown[]): Promise<T[]> {
+  const db = getCloudflareEnv()?.DB;
+  if (!db) return [];
+  const statement = db.prepare(sql).bind(...bindings);
+  const { results } = await statement.all<T>();
+  return results ?? [];
+}
+
+async function d1First<T>(sql: string, ...bindings: unknown[]): Promise<T | null> {
+  const db = getCloudflareEnv()?.DB;
+  if (!db) return null;
+  return db.prepare(sql).bind(...bindings).first<T>();
+}
+
 // ────────────────────────────────────────────────────────────────
 // Canvas CRUD
 // ────────────────────────────────────────────────────────────────
@@ -31,6 +86,25 @@ export async function createCanvasRecord(input: {
   metadata?: CanvasMetadata;
 }): Promise<CanvasDSL> {
   const canvas = createCanvas(input);
+  const db = getCloudflareEnv()?.DB;
+  if (db) {
+    await db
+      .prepare(
+        'INSERT INTO "Canvas" (id, title, ownerId, version, metadata, updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        canvas.id,
+        canvas.title,
+        canvas.owner_id,
+        canvas.version,
+        serializeCanvasMetadata(canvas.metadata),
+        canvas.updated_at,
+      )
+      .run();
+    return canvas;
+  }
+
+  const prisma = await getPrisma();
   const row = await prisma.canvas.create({
     data: {
       id: canvas.id,
@@ -50,6 +124,19 @@ export async function createCanvasRecord(input: {
 }
 
 export async function listCanvases(ownerId?: string): Promise<CanvasDSL[]> {
+  if (getCloudflareEnv()?.DB) {
+    const rows = ownerId
+      ? await d1All<CanvasRow>(
+          'SELECT id, title, ownerId, version, metadata, createdAt, updatedAt FROM "Canvas" WHERE ownerId = ? ORDER BY updatedAt DESC',
+          ownerId,
+        )
+      : await d1All<CanvasRow>(
+          'SELECT id, title, ownerId, version, metadata, createdAt, updatedAt FROM "Canvas" ORDER BY updatedAt DESC',
+        );
+    return rows.map(mapCanvasRow);
+  }
+
+  const prisma = await getPrisma();
   const rows = await prisma.canvas.findMany({
     where: ownerId ? { ownerId } : undefined,
     orderBy: { updatedAt: "desc" },
@@ -73,6 +160,65 @@ export async function listCanvases(ownerId?: string): Promise<CanvasDSL[]> {
 }
 
 export async function getCanvasById(id: string): Promise<CanvasDSL | null> {
+  if (getCloudflareEnv()?.DB) {
+    const row = await d1First<CanvasRow>(
+      'SELECT id, title, ownerId, version, metadata, createdAt, updatedAt FROM "Canvas" WHERE id = ? LIMIT 1',
+      id,
+    );
+    if (!row) return null;
+
+    const [objects, regions, relations, annotations, selections, outputs, agentRuns] = await Promise.all([
+      d1All<any>('SELECT * FROM "CanvasObject" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+      d1All<any>('SELECT * FROM "Region" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+      d1All<any>('SELECT * FROM "Relation" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+      d1All<any>('SELECT * FROM "Annotation" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+      d1All<any>('SELECT * FROM "SelectionSnapshot" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+      d1All<any>('SELECT * FROM "Output" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+      d1All<any>('SELECT * FROM "AgentRun" WHERE canvasId = ? ORDER BY createdAt ASC', id),
+    ]);
+
+    return {
+      ...mapCanvasRow(row),
+      objects: objects.map((item) => parseObject({
+        ...item,
+        createdAt: toDate(item.createdAt),
+        updatedAt: toDate(item.updatedAt),
+      })),
+      regions: regions.map((item) => parseRegion({
+        ...item,
+        createdAt: toDate(item.createdAt),
+        updatedAt: toDate(item.updatedAt),
+      })),
+      relations: relations.map((item) => parseRelation({
+        ...item,
+        createdAt: toDate(item.createdAt),
+      })),
+      annotations: annotations.map((item) => parseAnnotation({
+        ...item,
+        persistent: Boolean(item.persistent),
+        createdAt: toDate(item.createdAt),
+        updatedAt: toDate(item.updatedAt),
+      })),
+      selections: selections.map((item) => parseSelectionSnapshot({
+        ...item,
+        createdAt: toDate(item.createdAt),
+      })),
+      outputs: outputs.map((item) => parseOutput({
+        ...item,
+        createdAt: toDate(item.createdAt),
+        updatedAt: toDate(item.updatedAt),
+      })),
+      agent_runs: agentRuns.map((item) => parseAgentRun({
+        ...item,
+        startedAt: item.startedAt ? toDate(item.startedAt) : null,
+        finishedAt: item.finishedAt ? toDate(item.finishedAt) : null,
+        createdAt: toDate(item.createdAt),
+        updatedAt: toDate(item.updatedAt),
+      })),
+    };
+  }
+
+  const prisma = await getPrisma();
   const row = await prisma.canvas.findUnique({
     where: { id },
     include: {
@@ -106,6 +252,12 @@ export async function getCanvasById(id: string): Promise<CanvasDSL | null> {
 }
 
 export async function getCanvasTitle(id: string): Promise<string | null> {
+  if (getCloudflareEnv()?.DB) {
+    const row = await d1First<{ title: string }>('SELECT title FROM "Canvas" WHERE id = ? LIMIT 1', id);
+    return row?.title ?? null;
+  }
+
+  const prisma = await getPrisma();
   const row = await prisma.canvas.findUnique({
     where: { id },
     select: { title: true },
@@ -117,6 +269,24 @@ export async function updateCanvas(
   id: string,
   patch: { title?: string; metadata?: CanvasMetadata; version?: number },
 ): Promise<void> {
+  const db = getCloudflareEnv()?.DB;
+  if (db) {
+    const existing = await getCanvasById(id);
+    if (!existing) return;
+    await db
+      .prepare('UPDATE "Canvas" SET title = ?, metadata = ?, version = ?, updatedAt = ? WHERE id = ?')
+      .bind(
+        patch.title ?? existing.title,
+        patch.metadata !== undefined ? serializeCanvasMetadata(patch.metadata) : serializeCanvasMetadata(existing.metadata),
+        patch.version ?? existing.version,
+        new Date().toISOString(),
+        id,
+      )
+      .run();
+    return;
+  }
+
+  const prisma = await getPrisma();
   await prisma.canvas.update({
     where: { id },
     data: {
@@ -128,6 +298,13 @@ export async function updateCanvas(
 }
 
 export async function deleteCanvas(id: string): Promise<void> {
+  const db = getCloudflareEnv()?.DB;
+  if (db) {
+    await db.prepare('DELETE FROM "Canvas" WHERE id = ?').bind(id).run();
+    return;
+  }
+
+  const prisma = await getPrisma();
   await prisma.canvas.delete({ where: { id } });
 }
 
@@ -143,6 +320,11 @@ export async function ensureCanvas(id: string, title: string): Promise<CanvasDSL
 // ────────────────────────────────────────────────────────────────
 
 export async function upsertAgentProfile(agent: AgentProfile): Promise<AgentProfile> {
+  if (getCloudflareEnv()?.DB) {
+    return agent;
+  }
+
+  const prisma = await getPrisma();
   const { id: _id, ...data } = serializeAgentProfile(agent);
   const row = await prisma.agentProfile.upsert({
     where: { role: agent.role },
@@ -153,19 +335,34 @@ export async function upsertAgentProfile(agent: AgentProfile): Promise<AgentProf
 }
 
 export async function listAgentProfiles(): Promise<AgentProfile[]> {
+  if (getCloudflareEnv()?.DB) {
+    return BUILT_IN_AGENTS;
+  }
+
   await ensureAgentProfilesSeeded();
+  const prisma = await getPrisma();
   const rows = await prisma.agentProfile.findMany({ orderBy: { role: "asc" } });
   return rows.map(parseAgentProfile);
 }
 
 export async function getAgentProfile(id: string): Promise<AgentProfile | null> {
+  if (getCloudflareEnv()?.DB) {
+    return BUILT_IN_AGENTS.find((agent) => agent.id === id) ?? null;
+  }
+
   await ensureAgentProfilesSeeded();
+  const prisma = await getPrisma();
   const row = await prisma.agentProfile.findUnique({ where: { id } });
   return row ? parseAgentProfile(row) : null;
 }
 
 export async function getAgentProfileByRole(role: string): Promise<AgentProfile | null> {
+  if (getCloudflareEnv()?.DB) {
+    return BUILT_IN_AGENTS.find((agent) => agent.role === role) ?? null;
+  }
+
   await ensureAgentProfilesSeeded();
+  const prisma = await getPrisma();
   const row = await prisma.agentProfile.findUnique({ where: { role } });
   return row ? parseAgentProfile(row) : null;
 }
@@ -174,6 +371,7 @@ let agentProfilesSeeded = false;
 
 async function ensureAgentProfilesSeeded(): Promise<void> {
   if (agentProfilesSeeded) return;
+  const prisma = await getPrisma();
   const count = await prisma.agentProfile.count();
   if (count === 0) {
     for (const agent of BUILT_IN_AGENTS) {
