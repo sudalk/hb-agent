@@ -41,8 +41,12 @@ const DEFAULT_IMAGE_MODEL = envValue("DEFAULT_IMAGE_MODEL") ?? "gpt-image-2";
 // block forever (it would leave the AgentRun stuck in "thinking"). 120s is a
 // safe upper bound; override with LLM_TIMEOUT_MS in env.
 const LLM_TIMEOUT_MS = Number(envValue("LLM_TIMEOUT_MS") ?? "120000");
-// Image generation can take a while (gpt-image-2 ~30-60s, edits up to ~90s).
-const IMAGE_TIMEOUT_MS = Number(envValue("IMAGE_TIMEOUT_MS") ?? "180000");
+// Image generation via the relay can be slow — gpt-image-2 takes ~20-35s from
+// a local client, but from Cloudflare's edge the relay (www.inroi.shop) is
+// 5-9x slower for the image endpoint (the 2.7MB response transfers slowly).
+// Observed: >180s from Cloudflare. Give it plenty of room: 300s. Override
+// with IMAGE_TIMEOUT_MS in env.
+const IMAGE_TIMEOUT_MS = Number(envValue("IMAGE_TIMEOUT_MS") ?? "300000");
 
 function getTimeoutSignal(): AbortSignal | undefined {
   if (!Number.isFinite(LLM_TIMEOUT_MS) || LLM_TIMEOUT_MS <= 0) return undefined;
