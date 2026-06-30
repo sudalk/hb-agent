@@ -36,3 +36,16 @@ export async function getUserByName(name: string): Promise<SessionUser | null> {
   if (!user) return null;
   return { id: user.id, name: user.name, avatar: user.avatar };
 }
+
+export async function loginOrRegisterAccessUser(email: string): Promise<SessionUser | null> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const user = await prisma.user.upsert({
+    where: { name: normalized },
+    update: {},
+    create: { name: normalized },
+  });
+
+  return { id: user.id, name: user.name, avatar: user.avatar };
+}

@@ -19,6 +19,7 @@ import {
 } from "@/lib/dsl/serializer";
 import { serializeAgentProfile, parseAgentProfile } from "@/lib/dsl/serializer";
 import type { AgentProfile } from "@/lib/dsl/types";
+import { BUILT_IN_AGENTS } from "@/lib/agents/profiles";
 
 // ────────────────────────────────────────────────────────────────
 // Canvas CRUD
@@ -152,16 +153,32 @@ export async function upsertAgentProfile(agent: AgentProfile): Promise<AgentProf
 }
 
 export async function listAgentProfiles(): Promise<AgentProfile[]> {
+  await ensureAgentProfilesSeeded();
   const rows = await prisma.agentProfile.findMany({ orderBy: { role: "asc" } });
   return rows.map(parseAgentProfile);
 }
 
 export async function getAgentProfile(id: string): Promise<AgentProfile | null> {
+  await ensureAgentProfilesSeeded();
   const row = await prisma.agentProfile.findUnique({ where: { id } });
   return row ? parseAgentProfile(row) : null;
 }
 
 export async function getAgentProfileByRole(role: string): Promise<AgentProfile | null> {
+  await ensureAgentProfilesSeeded();
   const row = await prisma.agentProfile.findUnique({ where: { role } });
   return row ? parseAgentProfile(row) : null;
+}
+
+let agentProfilesSeeded = false;
+
+async function ensureAgentProfilesSeeded(): Promise<void> {
+  if (agentProfilesSeeded) return;
+  const count = await prisma.agentProfile.count();
+  if (count === 0) {
+    for (const agent of BUILT_IN_AGENTS) {
+      await upsertAgentProfile(agent);
+    }
+  }
+  agentProfilesSeeded = true;
 }

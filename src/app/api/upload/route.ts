@@ -4,8 +4,8 @@
 // The image dimensions are read via the `sharp` package.
 
 import { NextResponse, type NextRequest } from "next/server";
-import sharp from "sharp";
 import { storeFile } from "@/lib/storage/fileStorage";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { handler, badRequest } from "@/lib/api/response";
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
@@ -28,10 +28,14 @@ export async function POST(req: NextRequest) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "png";
 
-    // Read dimensions
-    const metadata = await sharp(bytes).metadata();
-    const width = metadata.width ?? 0;
-    const height = metadata.height ?? 0;
+    let width = 0;
+    let height = 0;
+    if (!getCloudflareEnv()) {
+      const sharp = (await import("sharp")).default;
+      const metadata = await sharp(bytes).metadata();
+      width = metadata.width ?? 0;
+      height = metadata.height ?? 0;
+    }
 
     const stored = await storeFile(bytes, file.type, ext);
 

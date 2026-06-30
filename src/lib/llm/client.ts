@@ -21,31 +21,37 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateObject, generateText, type CoreMessage } from "ai";
 import { z } from "zod";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
 
 // ────────────────────────────────────────────────────────────────
 // Config
 // ────────────────────────────────────────────────────────────────
 
-const RELAY_BASE_URL = process.env.OPENAI_BASE_URL ?? "https://www.inroi.shop/v1";
-const DEFAULT_CHAT_MODEL = process.env.DEFAULT_LLM_MODEL ?? "gpt-5.5";
-const DEFAULT_IMAGE_MODEL = process.env.DEFAULT_IMAGE_MODEL ?? "gpt-image-2";
+function envValue(name: string): string | undefined {
+  const cloudflareEnv = getCloudflareEnv() as Record<string, string | undefined> | null;
+  return process.env[name] ?? cloudflareEnv?.[name];
+}
+
+const RELAY_BASE_URL = envValue("OPENAI_BASE_URL") ?? "https://www.inroi.shop/v1";
+const DEFAULT_CHAT_MODEL = envValue("DEFAULT_LLM_MODEL") ?? "gpt-5.5";
+const DEFAULT_IMAGE_MODEL = envValue("DEFAULT_IMAGE_MODEL") ?? "gpt-image-2";
 
 function getChatApiKey(): string {
   return (
-    process.env.OPENAI_CHAT_API_KEY ||
-    process.env.CHAT_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.API_KEY ||
+    envValue("OPENAI_CHAT_API_KEY") ||
+    envValue("CHAT_API_KEY") ||
+    envValue("OPENAI_API_KEY") ||
+    envValue("API_KEY") ||
     ""
   );
 }
 
 function getImageApiKey(): string {
   return (
-    process.env.OPENAI_IMAGE_API_KEY ||
-    process.env.IMAGE_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.API_KEY ||
+    envValue("OPENAI_IMAGE_API_KEY") ||
+    envValue("IMAGE_API_KEY") ||
+    envValue("OPENAI_API_KEY") ||
+    envValue("API_KEY") ||
     ""
   );
 }
@@ -488,8 +494,7 @@ export async function llmEditImage(
 // Helpers for reading local images into base64 data URLs (for vision)
 // ────────────────────────────────────────────────────────────────
 
-import { promises as fs } from "node:fs";
-import path from "node:path";
+import { getStoredFileDataUrl } from "@/lib/storage/fileStorage";
 
 /**
  * Read a local image file (relative URL like /uploads/xxx.png) and return
@@ -497,18 +502,8 @@ import path from "node:path";
  * requiring a publicly accessible URL.
  */
 export async function localImageToDataUrl(relativeUrl: string): Promise<string | null> {
-  try {
-    // Only handle local paths
-    if (!relativeUrl.startsWith("/")) return null;
-    const abs = path.join(process.cwd(), "public", relativeUrl);
-    const bytes = await fs.readFile(abs);
-    const ext = path.extname(relativeUrl).slice(1).toLowerCase();
-    const mime = ext === "jpg" ? "image/jpeg" : `image/${ext || "png"}`;
-    const b64 = Buffer.from(bytes).toString("base64");
-    return `data:${mime};base64,${b64}`;
-  } catch {
-    return null;
-  }
+  if (!relativeUrl.startsWith("/")) return null;
+  return getStoredFileDataUrl(relativeUrl);
 }
 
 function stubObject<T>(schema: z.ZodType<T>): T {
