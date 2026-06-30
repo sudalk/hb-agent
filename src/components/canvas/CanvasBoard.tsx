@@ -90,6 +90,23 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
   const knownShapeIds = useRef<Set<string>>(new Set()); // shape ids we've seen
   const lastSelectionRef = useRef<string>(""); // prevent re-renders when selection unchanged
   const pendingCreates = useRef<Set<string>>(new Set()); // dsl ids being created (dedupe)
+  // Map from tldraw-generated shape id → DSL id, for user-drawn shapes.
+  // DSL-created shapes use shape:obj.id (extractable from the id itself),
+  // but user-drawn shapes get a random tldraw id that we must link via this map.
+  // We deliberately do NOT rewrite shape ids in beforeCreate — tldraw's state
+  // machine holds the original id during drag and crashes with "Shape not found"
+  // if you change it.
+  const shapeIdToDslIdMap = useRef<Map<string, string>>(new Map());
+
+  // Resolve a tldraw shape to its DSL id. Checks the map first (user-drawn),
+  // then falls back to extracting from the shape id (DSL-created: shape:obj_xxx).
+  const getDslIdForShape = useCallback((shape: TLShape): string => {
+    const idStr = String(shape.id);
+    const mapped = shapeIdToDslIdMap.current.get(idStr);
+    if (mapped) return mapped;
+    const extracted = shapeIdToDslId(idStr);
+    return extracted;
+  }, []);
 
   useEffect(() => {
     loadCanvas(canvasId);
@@ -228,47 +245,35 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
   }, [canvas]);
 
   // ─── tldraw → DSL: new shape created by user → create DSL object ───
-  // Strategy: a beforeCreate handler rewrites the tldraw-generated id to
-  // `shape:obj_xxx` so all shapes have DSL-linked ids. The afterCreate handler
-  // then creates the DSL object with the SAME id (so they stay linked on reload).
-  const pendingNewShapes = useRef<Set<string>>(new Set());
-
-  const rewriteShapeId = useCallback((editor: Editor, shape: TLShape): TLShape => {
-    if (isHydrating.current || isApplyingExternalChange.current) return shape;
-    const idStr = String(shape.id);
-    // If already obj_-prefixed, leave it
-    const rawId = shapeIdToDslId(idStr);
-    if (rawId.startsWith("obj_")) return shape;
-    // Generate a new DSL id and rewrite
-    const newDslId = makeId("obj", 12);
-    const newShapeId = createShapeId(newDslId);
-    pendingNewShapes.current.add(newDslId);
-    return { ...shape, id: newShapeId };
-  }, []);
-
+  // Strategy: let tldraw use its own generated shape id (do NOT rewrite it —
+  // rewriting breaks the drag state machine). In afterCreate, create a DSL
+  // object with a new obj_xxx id and record the mapping shape.id → dslId.
   const handleNewShape = useCallback(async (editor: Editor, shape: TLShape) => {
     if (isHydrating.current || isApplyingExternalChange.current) return;
-    const dslId = shapeIdToDslId(String(shape.id));
-    if (!dslId.startsWith("obj_")) return;
 
-    // Dedupe: if we're already creating this object, skip
-    if (pendingCreates.current.has(dslId)) return;
-    // Already exists in DSL? skip
-    const exists = canvas?.objects.find((o) => o.id === dslId);
-    if (exists) return;
+    // Already linked to a DSL object? skip
+    const existingDslId = shapeIdToDslIdMap.current.get(String(shape.id));
+    if (existingDslId) return;
+    // Shape id already encodes a DSL id (DSL-created shape, e.g. on reload)? skip
+    const extracted = shapeIdToDslId(String(shape.id));
+    if (extracted.startsWith("obj_")) return;
 
-    // Convert tldraw shape → DSL fields and create object with the SAME id
+    // Convert tldraw shape → DSL fields and create object with a NEW dsl id
     const fields = shapeToDslFields(shape, editor);
 
     // For images: if url is empty (asset not loaded yet), skip — will be picked
     // up by syncShapeToDsl when the asset loads and the shape changes.
     if (fields.content.kind === "image" && !fields.content.url) return;
 
-    pendingCreates.current.add(dslId);
+    const newDslId = makeId("obj", 12);
+    pendingCreates.current.add(newDslId);
     try {
       isApplyingExternalChange.current = true;
+      // Record the mapping BEFORE creating the DSL object, so the DSL→tldraw
+      // effect (which runs when canvas.objects changes) can find the shape.
+      shapeIdToDslIdMap.current.set(String(shape.id), newDslId);
       await addObject({
-        id: dslId, // use the same id as the tldraw shape so they link
+        id: newDslId,
         type: fields.content.kind === "text" ? "text"
           : fields.content.kind === "image" ? "image"
           : "shape",
@@ -283,7 +288,7 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
         },
       });
     } finally {
-      pendingCreates.current.delete(dslId);
+      pendingCreates.current.delete(newDslId);
       isApplyingExternalChange.current = false;
     }
   }, [canvas, addObject]);
@@ -291,7 +296,7 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
   // ─── tldraw → DSL: sync shape changes (create/move/resize/text edit) ───
   const syncShapeToDsl = useCallback((editor: Editor, shape: TLShape) => {
     if (isHydrating.current || isApplyingExternalChange.current) return;
-    const dslId = shapeIdToDslId(shape.id as string);
+    const dslId = getDslIdForShape(shape);
     if (!dslId.startsWith("obj_")) return; // only sync DSL-owned shapes
 
     const now = Date.now();
@@ -337,10 +342,11 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
     if (isHydrating.current || isApplyingExternalChange.current) return;
     const idStr = String(shape.id);
     knownShapeIds.current.delete(idStr);
-    const dslId = shapeIdToDslId(idStr);
+    const dslId = getDslIdForShape(shape);
+    shapeIdToDslIdMap.current.delete(idStr);
     if (!dslId.startsWith("obj_")) return;
     deleteObject(dslId);
-  }, [deleteObject]);
+  }, [deleteObject, getDslIdForShape]);
 
   // ─── DSL → tldraw: Agent produced new objects → insert as shapes ───
   useEffect(() => {
@@ -348,12 +354,22 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
     if (!editor || !canvas) return;
     if (isHydrating.current) return;
 
-    // Find DSL objects that don't have corresponding shapes yet
-    const existingShapeIds = new Set(
-      editor.getCurrentPageShapes().map((s) => String(s.id)),
-    );
+    // Find DSL objects that don't have corresponding shapes yet.
+    // A shape corresponds to a DSL object if either:
+    //  - the shape id encodes it (shape:obj.id — DSL-created shape), or
+    //  - the shapeIdToDslIdMap links it (user-drawn shape linked in afterCreate)
+    const existingDslIds = new Set<string>();
+    for (const shape of editor.getCurrentPageShapes()) {
+      const idStr = String(shape.id);
+      const mapped = shapeIdToDslIdMap.current.get(idStr);
+      if (mapped) existingDslIds.add(mapped);
+      else {
+        const extracted = shapeIdToDslId(idStr);
+        if (extracted.startsWith("obj_")) existingDslIds.add(extracted);
+      }
+    }
     const newObjects = canvas.objects.filter(
-      (obj) => !existingShapeIds.has(`shape:${obj.id}`),
+      (obj) => !existingDslIds.has(obj.id),
     );
 
     if (newObjects.length === 0) return;
@@ -482,17 +498,10 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
   const setupListeners = useCallback((editor: Editor) => {
     const disposers: Array<() => void> = [];
 
-    // BEFORE create: rewrite tldraw-generated shape ids to obj_xxx
-    // so user-drawn shapes link to DSL objects.
-    try {
-      disposers.push(
-        editor.sideEffects.registerBeforeCreateHandler?.("shape", (shape: TLShape) => {
-          return rewriteShapeId(editor, shape);
-        }) as () => void,
-      );
-    } catch (e) { console.warn("beforeCreate handler failed", e); }
-
-    // AFTER create: if the shape has an obj_ id but no DSL object, create one
+    // AFTER create: if the shape has no DSL object yet, create one and link
+    // it via the shapeIdToDslIdMap. We do NOT rewrite the shape id in
+    // beforeCreate — tldraw's drag state machine holds the original id and
+    // throws "Shape not found" if you change it.
     try {
       disposers.push(
         editor.sideEffects.registerAfterCreateHandler?.("shape", (shape: TLShape) => {
@@ -524,7 +533,10 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
     const updateSelection = () => {
       const ids = editor.getSelectedShapeIds();
       const dslIds = ids
-        .map((sid) => shapeIdToDslId(sid as string))
+        .map((sid) => {
+          const idStr = String(sid);
+          return shapeIdToDslIdMap.current.get(idStr) ?? shapeIdToDslId(idStr);
+        })
         .filter((id) => id.startsWith("obj_"))
         .sort()
         .join(",");
@@ -546,7 +558,7 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
     disposers.push(() => clearInterval(interval));
 
     return () => disposers.forEach((d) => d());
-  }, [rewriteShapeId, handleNewShape, syncShapeToDsl, handleDeletedShape, setSelectedObjectIds]);
+  }, [handleNewShape, syncShapeToDsl, handleDeletedShape, setSelectedObjectIds, getDslIdForShape]);
 
   return (
     <div className="relative h-full w-full">
