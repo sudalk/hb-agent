@@ -1,17 +1,22 @@
 // POST /api/agent-runs/image-edit
 //
-// Annotated image edit flow (ASYNC, self-contained):
+// Annotated image edit flow (self-contained):
 //   Request: { canvasId, agentId, annotationId?, imageUrl, annotatedImage, annotations[] }
 //   1. Creates a run (does NOT trigger the 3-role executeAgentRun)
-//   2. Returns runId immediately
-//   3. Background: vision → gpt-image-2 edit → create Output → update run
+//   2. Runs vision → gpt-image-2 edit → create Output → update run SYNCHRONOUSLY
+//      (the HTTP request stays open until done)
+//   3. Returns the final run state
 //
 // This is separate from POST /api/agent-runs (which triggers the 3-role flow).
+//
+// Runs SYNCHRONOUSLY (not ctx.waitUntil) — vision (~10s) + image edit (~35s)
+// exceeds Cloudflare's 30s waitUntil cap. The HTTP request has no duration
+// limit while the client is connected; frontend polling shows live progress.
 
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { llmGenerateText, llmEditImage, localImageToDataUrl } from "@/lib/llm/client";
-import { createAgentRunRecord, updateAgentRun } from "@/lib/db/repositories/agentRunRepo";
+import { createAgentRunRecord, getAgentRunById, updateAgentRun } from "@/lib/db/repositories/agentRunRepo";
 import { createOutput } from "@/lib/dsl/factory";
 import { buildSelectionSnapshot } from "@/lib/dsl/snapshot";
 import { createOutputRecord } from "@/lib/db/repositories/outputRepo";
@@ -21,7 +26,6 @@ import { genAgentRunId } from "@/lib/dsl/ids";
 import { nowIso } from "@/lib/utils/cn";
 import { handler, badRequest, unauthorized } from "@/lib/api/response";
 import { getSession } from "@/lib/auth/session";
-import { runInBackground } from "@/lib/cloudflare/env";
 
 const inputSchema = z.object({
   canvasId: z.string(),
@@ -80,26 +84,25 @@ export async function POST(req: NextRequest) {
       ],
     });
 
-    // Fire-and-forget the slow vision + image edit work (registered with
-    // ctx.waitUntil on Cloudflare so it survives the HTTP response).
-    runInBackground(
-      runImageEditInBackground(runId, body.canvasId, selection.id, body.agentId, body.annotationId, body),
-      async (err) => {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        console.error("[image-edit] background failed:", errMsg);
-        await updateAgentRun(runId, {
-          status: "failed",
-          error: errMsg,
-          finishedAt: nowIso(),
-          progress: [
-            { step: "读取图片", status: "done", started_at: nowIso() },
-            { step: "🔍 Vision 读图", status: "failed", started_at: nowIso(), note: errMsg.slice(0, 100) },
-          ],
-        });
-      },
-    );
+    // Run synchronously — the runner writes progress to DB at each step.
+    try {
+      await runImageEditInBackground(runId, body.canvasId, selection.id, body.agentId, body.annotationId, body);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error("[image-edit] failed:", errMsg);
+      await updateAgentRun(runId, {
+        status: "failed",
+        error: errMsg,
+        finishedAt: nowIso(),
+        progress: [
+          { step: "读取图片", status: "done", started_at: nowIso() },
+          { step: "🔍 Vision 读图", status: "failed", started_at: nowIso(), note: errMsg.slice(0, 100) },
+        ],
+      }).catch(() => {});
+    }
 
-    return NextResponse.json({ ok: true, data: { runId: run.id, status: "executing" } });
+    const final = await getAgentRunById(runId);
+    return NextResponse.json({ ok: true, data: final });
   });
 }
 

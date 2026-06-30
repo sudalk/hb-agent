@@ -208,13 +208,24 @@ export async function getCanvasById(id: string): Promise<CanvasDSL | null> {
         createdAt: toDate(item.createdAt),
         updatedAt: toDate(item.updatedAt),
       })),
-      agent_runs: agentRuns.map((item) => parseAgentRun({
-        ...item,
-        startedAt: item.startedAt ? toDate(item.startedAt) : null,
-        finishedAt: item.finishedAt ? toDate(item.finishedAt) : null,
-        createdAt: toDate(item.createdAt),
-        updatedAt: toDate(item.updatedAt),
-      })),
+      // Join each AgentRun to its Output (1-1 via Output.agentRunId).
+      // The Prisma path does this via `agentRuns: { include: { output: true } }`;
+      // on D1 we build the lookup map from the already-fetched outputs.
+      agent_runs: (() => {
+        const outputIdByRunId = new Map<string, string>();
+        for (const o of outputs) {
+          const runId = o.agentRunId as string | undefined;
+          if (runId) outputIdByRunId.set(runId, o.id);
+        }
+        return agentRuns.map((item) => parseAgentRun({
+          ...item,
+          output: outputIdByRunId.has(item.id) ? { id: outputIdByRunId.get(item.id)! } : null,
+          startedAt: item.startedAt ? toDate(item.startedAt) : null,
+          finishedAt: item.finishedAt ? toDate(item.finishedAt) : null,
+          createdAt: toDate(item.createdAt),
+          updatedAt: toDate(item.updatedAt),
+        }));
+      })(),
     };
   }
 
