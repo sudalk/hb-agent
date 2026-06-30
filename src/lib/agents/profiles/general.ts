@@ -5,6 +5,7 @@
 import { createAgentProfile } from "@/lib/dsl/factory";
 
 export const generalAgent = createAgentProfile({
+  id: "agent_general",
   name: "AI 助手",
   role: "general",
   description: "通用 AI 助手，能生成文本、流程图、架构图、图片。根据需求自动选择输出形式。",

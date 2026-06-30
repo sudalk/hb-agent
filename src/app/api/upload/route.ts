@@ -13,7 +13,12 @@ const ALLOWED_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 export async function POST(req: NextRequest) {
   return handler(async () => {
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      throw badRequest("Invalid upload form data (expected multipart/form-data)");
+    }
     const file = formData.get("file");
     if (!(file instanceof File)) {
       throw badRequest("No file uploaded (expected field 'file')");
