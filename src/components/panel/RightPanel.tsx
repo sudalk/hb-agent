@@ -700,10 +700,11 @@ export function RightPanel() {
               }),
             });
             const result = await resp.json();
-            if (result.ok && result.data?.runId) {
-              // Set as active run + start polling
-              setActiveRunId(result.data.runId);
-              await refreshRun(result.data.runId);
+            if (result.ok && (result.data?.id || result.data?.runId)) {
+              // Set as active run + refresh to load the linked output
+              const newRunId = result.data.id ?? result.data.runId;
+              setActiveRunId(newRunId);
+              await refreshRun(newRunId);
             } else {
               console.error("image edit failed", result);
             }

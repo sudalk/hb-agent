@@ -403,8 +403,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       return { canvas: { ...s.canvas, agent_runs } };
     });
 
-    // If the run just transitioned (to awaiting_confirmation or done), reload full canvas to get output/objects
-    if (wasRunning && isDone && get().canvas) {
+    // Reload the full canvas when the run reached a terminal/waiting state AND
+    // either (a) it just transitioned from running, or (b) it's new to this
+    // client (e.g. image-edit returned a finished run synchronously). In both
+    // cases we need the fresh canvas to pick up the linked Output — without
+    // this, the confirm UI can't find the output by output_id.
+    if (isDone && (wasRunning || !prev) && get().canvas) {
       try {
         const freshCanvas = await api.getCanvas(get().canvas!.id);
         set({ canvas: freshCanvas });
