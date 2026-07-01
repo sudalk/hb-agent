@@ -12,6 +12,7 @@ import { getAnnotationById } from "@/lib/db/repositories/annotationRepo";
 import { buildAgentContext } from "@/lib/context/builder";
 import { executeReplan } from "@/lib/agents/runner";
 import { handler, notFound, badRequest } from "@/lib/api/response";
+import { runInBackground } from "@/lib/cloudflare/env";
 
 const inputSchema = z.object({
   feedback: z.string().default(""),
@@ -59,23 +60,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: str
       plan: undefined,
     });
 
-    void executeReplan({
-      runId,
-      canvasId: run.canvas_id,
-      selectionId: run.selection_id,
-      agent,
-      ctx: builtCtx,
-      triggerAnnotation: annotation ?? undefined,
-      prevPlan,
-      feedback: body.feedback,
-    }).catch(async (err) => {
-      console.error("[replan] failed:", err);
-      await updateAgentRun(runId, {
-        status: "failed",
-        error: err instanceof Error ? err.message : String(err),
-        finishedAt: new Date().toISOString(),
-      });
-    });
+    runInBackground(
+      executeReplan({
+        runId,
+        canvasId: run.canvas_id,
+        selectionId: run.selection_id,
+        agent,
+        ctx: builtCtx,
+        triggerAnnotation: annotation ?? undefined,
+        prevPlan,
+        feedback: body.feedback,
+      }),
+      async (err) => {
+        console.error("[replan] failed:", err);
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: err instanceof Error ? err.message : String(err),
+          finishedAt: new Date().toISOString(),
+        });
+      },
+    );
 
     return NextResponse.json({ ok: true, data: { status: "planning" } });
   });

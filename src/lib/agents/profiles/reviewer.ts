@@ -3,6 +3,7 @@
 import { createAgentProfile } from "@/lib/dsl/factory";
 
 export const reviewerAgent = createAgentProfile({
+  id: "agent_reviewer",
   name: "审查助手",
   role: "reviewer",
   description: "检查生成产物的质量，给出通过/不通过 + 修改建议。",

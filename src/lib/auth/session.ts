@@ -3,11 +3,17 @@
 // For the fake-login MVP we just store the user id base64-encoded.
 
 import { cookies } from "next/headers";
-import { getUserById, type SessionUser } from "@/lib/db/repositories/userRepo";
+import { getUserById, loginOrRegisterAccessUser, type SessionUser } from "@/lib/db/repositories/userRepo";
+import { getCloudflareAccessIdentity } from "@/lib/auth/cloudflareAccess";
 
 const COOKIE_NAME = "hb_session";
 
 export async function getSession(): Promise<SessionUser | null> {
+  const accessIdentity = await getCloudflareAccessIdentity();
+  if (accessIdentity) {
+    return loginOrRegisterAccessUser(accessIdentity.email);
+  }
+
   const store = await cookies();
   const raw = store.get(COOKIE_NAME)?.value;
   if (!raw) return null;

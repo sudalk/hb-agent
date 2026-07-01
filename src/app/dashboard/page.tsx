@@ -28,19 +28,24 @@ export default function DashboardPage() {
 
   useEffect(() => {
     (async () => {
-      const resp = await fetch("/api/auth/me");
-      const result = await resp.json();
-      if (!result.ok || !result.data) {
-        router.push("/login");
-        return;
+      try {
+        const resp = await fetch("/api/auth/me");
+        const result = await resp.json();
+        if (!result.ok || !result.data) {
+          router.push("/login");
+          return;
+        }
+        setUser(result.data);
+        const listResp = await fetch("/api/canvases");
+        if (listResp.ok) {
+          const listResult = await listResp.json();
+          if (listResult.ok) {
+            setCanvases(listResult.data);
+          }
+        }
+      } finally {
+        setLoading(false);
       }
-      setUser(result.data);
-      const listResp = await fetch("/api/canvases");
-      const listResult = await listResp.json();
-      if (listResult.ok) {
-        setCanvases(listResult.data);
-      }
-      setLoading(false);
     })();
   }, [router]);
 

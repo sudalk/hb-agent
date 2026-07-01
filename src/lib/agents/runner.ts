@@ -378,13 +378,19 @@ export async function executeRegenerate(params: {
     } else if (decision.id === "canvas_patch") {
       const patchBody = body as { image_prompt?: string; shapes?: unknown[]; generated_image_url?: string };
       const selectedImage = ctx.selection.objects.find((o) => o.content.kind === "image");
+      // Track whether the plan required an image — if so and image gen fails,
+      // we must mark the run as failed (not succeeded) so the user can retry.
+      let imageRequired = false;
+      let imageGenFailed = false;
       if (selectedImage && patchBody.image_prompt) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 图生图", "running");
         try {
           const { localImageToDataUrl } = await import("@/lib/llm/client");
           const imgUrl = selectedImage.content.kind === "image" ? selectedImage.content.url : "";
           const dataUrl = await localImageToDataUrl(imgUrl);
           if (!dataUrl) {
+            imageGenFailed = true;
             await log(runId, progress, "调用 gpt-image-2 图生图", "failed", "图片读取失败");
           } else {
             const base64 = dataUrl.replace(/^data:[^;]+;base64,/, "");
@@ -398,12 +404,16 @@ export async function executeRegenerate(params: {
               body.generated_image_url = imgs[0].url;
               await log(runId, progress, "调用 gpt-image-2 图生图", "done", "新图已生成");
               outputTitle = "🖼️ AI 编辑图片";
+            } else {
+              imageGenFailed = true;
             }
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 图生图", "failed", (e as Error).message);
         }
       } else if (patchBody.image_prompt && patchBody.image_prompt.trim()) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 文生图", "running");
         try {
           const imgs = await llmGenerateImage({
@@ -415,10 +425,26 @@ export async function executeRegenerate(params: {
             body.generated_image_url = imgs[0].url;
             await log(runId, progress, "调用 gpt-image-2 文生图", "done", "图片已生成");
             outputTitle = "🖼️ AI 生成图片";
+          } else {
+            imageGenFailed = true;
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 文生图", "failed", (e as Error).message);
         }
+      }
+
+      // If the plan required an image but generation failed, abort the run
+      // (don't create a half-output and mark the run as succeeded — that
+      // confused users into thinking an image was produced when it wasn't).
+      if (imageRequired && imageGenFailed) {
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: "图片生成失败，可点击重新生成重试",
+          finishedAt: nowIso(),
+          progress,
+        }).catch(() => {});
+        return;
       }
     }
     await log(runId, progress, "后处理", "done");
@@ -572,13 +598,19 @@ export async function executeGeneratorAndReviewer(params: {
     } else if (decision.id === "canvas_patch") {
       const patchBody = body as { image_prompt?: string; shapes?: unknown[]; generated_image_url?: string };
       const selectedImage = ctx.selection.objects.find((o) => o.content.kind === "image");
+      // Track whether the plan required an image — if so and image gen fails,
+      // we must mark the run as failed (not succeeded) so the user can retry.
+      let imageRequired = false;
+      let imageGenFailed = false;
       if (selectedImage && patchBody.image_prompt) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 图生图", "running");
         try {
           const { localImageToDataUrl } = await import("@/lib/llm/client");
           const imgUrl = selectedImage.content.kind === "image" ? selectedImage.content.url : "";
           const dataUrl = await localImageToDataUrl(imgUrl);
           if (!dataUrl) {
+            imageGenFailed = true;
             await log(runId, progress, "调用 gpt-image-2 图生图", "failed", "图片读取失败");
           } else {
             const base64 = dataUrl.replace(/^data:[^;]+;base64,/, "");
@@ -592,12 +624,16 @@ export async function executeGeneratorAndReviewer(params: {
               body.generated_image_url = imgs[0].url;
               await log(runId, progress, "调用 gpt-image-2 图生图", "done", "新图已生成");
               outputTitle = "🖼️ AI 编辑图片";
+            } else {
+              imageGenFailed = true;
             }
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 图生图", "failed", (e as Error).message);
         }
       } else if (patchBody.image_prompt && patchBody.image_prompt.trim()) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 文生图", "running");
         try {
           const imgs = await llmGenerateImage({
@@ -609,10 +645,25 @@ export async function executeGeneratorAndReviewer(params: {
             body.generated_image_url = imgs[0].url;
             await log(runId, progress, "调用 gpt-image-2 文生图", "done", "图片已生成");
             outputTitle = "🖼️ AI 生成图片";
+          } else {
+            imageGenFailed = true;
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 文生图", "failed", (e as Error).message);
         }
+      }
+
+      // If the plan required an image but generation failed, abort the run
+      // (don't create a half-output and mark the run as succeeded).
+      if (imageRequired && imageGenFailed) {
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: "图片生成失败，可点击重新生成重试",
+          finishedAt: nowIso(),
+          progress,
+        }).catch(() => {});
+        return;
       }
     }
     await log(runId, progress, "后处理", "done");

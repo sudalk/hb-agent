@@ -9,7 +9,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getAgentProfile } from "@/lib/db/repositories/canvasRepo";
-import { createAgentRunRecord, updateAgentRun } from "@/lib/db/repositories/agentRunRepo";
+import { createAgentRunRecord, updateAgentRun, getAgentRunById } from "@/lib/db/repositories/agentRunRepo";
 import { getSelectionSnapshotById } from "@/lib/db/repositories/selectionRepo";
 import { getAnnotationById } from "@/lib/db/repositories/annotationRepo";
 import { buildAgentContext } from "@/lib/context/builder";
@@ -66,30 +66,38 @@ export async function POST(req: NextRequest) {
       agent,
     });
 
-    // 3. Fire-and-forget execution — BUT skip if this is an annotated image edit
-    //    (the /image-edit API will handle it separately)
+    // 3. Execute Planner SYNCHRONOUSLY (no ctx.waitUntil — it has a 30s cap
+    //    on Cloudflare and kills the task mid-Planner, leaving runs stuck in
+    //    "planning" forever). executeAgentRun runs Planner → stops at
+    //    awaiting_plan_confirmation (it does NOT continue to Generator —
+    //    that's triggered separately by POST /execute-plan after the user
+    //    confirms). Planner takes 5-15s; the HTTP request has no duration
+    //    limit while the client is connected.
     const hasSelectedImage = ctx.selection.objects.some((o) => o.content.kind === "image");
     const isAnnotatedImageEdit = body.mode === "image" && hasSelectedImage;
 
     if (!isAnnotatedImageEdit) {
-      void executeAgentRun({
-        runId,
-        agent,
-        ctx,
-        triggerAnnotation: annotation ?? undefined,
-        canvasId: body.canvasId,
-        selectionId: body.selectionId,
-        mode: body.mode,
-      }).catch(async (err) => {
-        console.error("[agent-run] execution failed:", err);
+      try {
+        await executeAgentRun({
+          runId,
+          agent,
+          ctx,
+          triggerAnnotation: annotation ?? undefined,
+          canvasId: body.canvasId,
+          selectionId: body.selectionId,
+          mode: body.mode,
+        });
+      } catch (err) {
+        console.error("[agent-run] planner failed:", err);
         await updateAgentRun(runId, {
           status: "failed",
           error: err instanceof Error ? err.message : String(err),
           finishedAt: new Date().toISOString(),
-        });
-      });
+        }).catch(() => {});
+      }
     }
 
-    return NextResponse.json({ ok: true, data: run });
+    const final = await getAgentRunById(runId);
+    return NextResponse.json({ ok: true, data: final });
   });
 }

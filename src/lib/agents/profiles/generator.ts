@@ -4,6 +4,7 @@
 import { createAgentProfile } from "@/lib/dsl/factory";
 
 export const generatorAgent = createAgentProfile({
+  id: "agent_generator",
   name: "生成助手",
   role: "generator",
   description: "按计划生成内容（流程图/图片/文本）。",

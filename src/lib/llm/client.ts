@@ -21,41 +21,171 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateObject, generateText, type CoreMessage } from "ai";
 import { z } from "zod";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
 
 // ────────────────────────────────────────────────────────────────
 // Config
 // ────────────────────────────────────────────────────────────────
 
-const RELAY_BASE_URL = process.env.OPENAI_BASE_URL ?? "https://www.inroi.shop/v1";
-const DEFAULT_CHAT_MODEL = process.env.DEFAULT_LLM_MODEL ?? "gpt-5.5";
-const DEFAULT_IMAGE_MODEL = process.env.DEFAULT_IMAGE_MODEL ?? "gpt-image-2";
+function envValue(name: string): string | undefined {
+  const cloudflareEnv = getCloudflareEnv() as Record<string, string | undefined> | null;
+  return process.env[name] ?? cloudflareEnv?.[name];
+}
+
+const RELAY_BASE_URL = envValue("OPENAI_BASE_URL") ?? "https://www.inroi.shop/v1";
+const DEFAULT_CHAT_MODEL = envValue("DEFAULT_LLM_MODEL") ?? "gpt-5.5";
+const DEFAULT_IMAGE_MODEL = envValue("DEFAULT_IMAGE_MODEL") ?? "gpt-image-2";
+
+// Per-request timeout. gpt-5.5 is a reasoning model — structured generation on
+// a big schema can legitimately take 30-90s, but a *hung* request must not
+// block forever (it would leave the AgentRun stuck in "thinking"). 120s is a
+// safe upper bound; override with LLM_TIMEOUT_MS in env.
+const LLM_TIMEOUT_MS = Number(envValue("LLM_TIMEOUT_MS") ?? "120000");
+// Image generation via the relay can be slow — gpt-image-2 takes ~20-35s from
+// a local client, but from Cloudflare's edge the relay (www.inroi.shop) is
+// 5-9x slower for the image endpoint (the 2.7MB response transfers slowly).
+// Observed: >180s from Cloudflare. Give it plenty of room: 300s. Override
+// with IMAGE_TIMEOUT_MS in env.
+const IMAGE_TIMEOUT_MS = Number(envValue("IMAGE_TIMEOUT_MS") ?? "300000");
+
+function getTimeoutSignal(): AbortSignal | undefined {
+  if (!Number.isFinite(LLM_TIMEOUT_MS) || LLM_TIMEOUT_MS <= 0) return undefined;
+  return AbortSignal.timeout(LLM_TIMEOUT_MS);
+}
+
+function getImageTimeoutSignal(): AbortSignal | undefined {
+  if (!Number.isFinite(IMAGE_TIMEOUT_MS) || IMAGE_TIMEOUT_MS <= 0) return undefined;
+  return AbortSignal.timeout(IMAGE_TIMEOUT_MS);
+}
+
+// ────────────────────────────────────────────────────────────────
+// API key management (multi-key with round-robin + failure retry)
+// ────────────────────────────────────────────────────────────────
+//
+// Relay rate-limits per key and occasionally returns 500/429 under concurrent
+// load. To smooth that out we support multiple keys per surface (chat / image),
+// comma-separated in `*_API_KEYS`. When a request fails (500/429/timeout) we
+// rotate to the next key and retry, up to one full pass over all keys.
+//
+// Env vars (in priority order):
+//   OPENAI_IMAGE_API_KEYS  (multi, comma-sep)  >  OPENAI_IMAGE_API_KEY  >  OPENAI_API_KEY
+//   OPENAI_CHAT_API_KEYS   (multi, comma-sep)  >  OPENAI_CHAT_API_KEY   >  OPENAI_API_KEY
+//
+// A single key still works — you just get no rotation on failure.
+
+function parseKeys(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
+}
+
+function getImageApiKeys(): string[] {
+  const multi = parseKeys(envValue("OPENAI_IMAGE_API_KEYS"));
+  if (multi.length > 0) return multi;
+  const single = getImageApiKey();
+  return single ? [single] : [];
+}
+
+function getChatApiKeys(): string[] {
+  const multi = parseKeys(envValue("OPENAI_CHAT_API_KEYS"));
+  if (multi.length > 0) return multi;
+  const single = getChatApiKey();
+  return single ? [single] : [];
+}
+
+// Round-robin cursor so concurrent requests spread across keys.
+let imageKeyCursor = 0;
+let chatKeyCursor = 0;
+
+function nextImageKey(): string {
+  const keys = getImageApiKeys();
+  if (keys.length === 0) return "";
+  return keys[imageKeyCursor++ % keys.length];
+}
+function nextChatKey(): string {
+  const keys = getChatApiKeys();
+  if (keys.length === 0) return "";
+  return keys[chatKeyCursor++ % keys.length];
+}
+
+/** True if the error looks transient (worth retrying with another key). */
+function isTransientError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  // HTTP 429 (rate limit), 500/502/503/504, timeouts, aborts, "Bad gateway",
+  // "Service Unavailable", socket hang up, etc.
+  return (
+    /HTTP\s+429/i.test(msg) ||
+    /HTTP\s+5\d\d/i.test(msg) ||
+    /timeout|timed?\s*out|aborted|abort/i.test(msg) ||
+    /bad\s+gateway|service\s+unavailable|socket\s+hang|ECONNRESET|ETIMEDOUT/i.test(msg)
+  );
+}
+
+/**
+ * Run an async fn against each key in turn until one succeeds, or all fail.
+ * The fn receives the apiKey to use. On a transient error we rotate to the
+ * next key and retry; on a non-transient error we re-throw immediately.
+ */
+async function withKeyRotation<T>(
+  pickKey: () => string,
+  fn: (apiKey: string) => Promise<T>,
+  label: string,
+): Promise<T> {
+  const keys = label === "image" ? getImageApiKeys() : getChatApiKeys();
+  if (keys.length === 0) {
+    throw new Error(`${label} API key not configured (set OPENAI_${label.toUpperCase()}_API_KEY)`);
+  }
+  // Try every key once. On the last attempt, let the error propagate.
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < keys.length; attempt++) {
+    const key = pickKey();
+    if (!key) {
+      throw new Error(`${label} API key not configured`);
+    }
+    try {
+      return await fn(key);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < keys.length - 1 && isTransientError(err)) {
+        console.warn(`[${label}] key #${attempt} failed transiently, rotating: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      // Non-transient, or last attempt — re-throw
+      throw err;
+    }
+  }
+  throw lastErr ?? new Error(`${label} API: all keys exhausted`);
+}
 
 function getChatApiKey(): string {
   return (
-    process.env.OPENAI_CHAT_API_KEY ||
-    process.env.CHAT_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.API_KEY ||
+    envValue("OPENAI_CHAT_API_KEY") ||
+    envValue("CHAT_API_KEY") ||
+    envValue("OPENAI_API_KEY") ||
+    envValue("API_KEY") ||
     ""
   );
 }
 
 function getImageApiKey(): string {
   return (
-    process.env.OPENAI_IMAGE_API_KEY ||
-    process.env.IMAGE_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.API_KEY ||
+    envValue("OPENAI_IMAGE_API_KEY") ||
+    envValue("IMAGE_API_KEY") ||
+    envValue("OPENAI_API_KEY") ||
+    envValue("API_KEY") ||
     ""
   );
 }
 
 export function llmStubMode(): boolean {
-  return !getChatApiKey();
+  return getChatApiKeys().length === 0;
 }
 
 export function llmImageStubMode(): boolean {
-  return !getImageApiKey();
+  return getImageApiKeys().length === 0;
 }
 
 export function getDefaultChatModel(): string {
@@ -126,6 +256,7 @@ export async function llmGenerateObject<T>(
       temperature: params.temperature ?? 0.7,
       maxRetries: 2,
       mode: "json",
+      abortSignal: getTimeoutSignal(),
     });
     return { object: result.object, raw: JSON.stringify(result.object) };
   } catch (err) {
@@ -160,6 +291,7 @@ export async function llmGenerateObject<T>(
       messages: messagesWithInstruction,
       temperature: params.temperature ?? 0.7,
       maxRetries: 2,
+      abortSignal: getTimeoutSignal(),
     });
 
     const text = textResult.text.trim();
@@ -243,6 +375,7 @@ export async function llmGenerateText(params: GenerateTextParams): Promise<strin
     system: params.system,
     messages: params.messages,
     temperature: params.temperature ?? 0.7,
+    abortSignal: getTimeoutSignal(),
   });
   return result.text;
 }
@@ -283,6 +416,7 @@ async function llmGenerateTextRaw(params: GenerateTextParams): Promise<string> {
       messages,
       temperature: params.temperature ?? 0.7,
     }),
+    signal: getTimeoutSignal(),
   });
 
   // If response is SSE (text/event-stream), parse the error
@@ -336,7 +470,6 @@ export async function llmGenerateImage(
     }];
   }
 
-  const apiKey = getImageApiKey();
   const body = {
     model: params.model ?? DEFAULT_IMAGE_MODEL,
     prompt: params.prompt,
@@ -344,59 +477,63 @@ export async function llmGenerateImage(
     size: params.size ?? "1024x1024",
   };
 
-  const res = await fetch(`${RELAY_BASE_URL}/images/generations`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Image API HTTP ${res.status}: ${text.slice(0, 300)}`);
-  }
-
-  const json = (await res.json()) as {
-    data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
-    error?: { message: string };
-  };
-
-  if (json.error) {
-    throw new Error(`Image API error: ${json.error.message}`);
-  }
-  if (!json.data || json.data.length === 0) {
-    throw new Error("Image API returned no data");
-  }
-
-  // Persist each returned image locally so we can serve it from /uploads.
-  const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
-    storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
-    storeFileFromUrl: (url: string) => Promise<{ url: string }>;
-  };
-
-  const results: GeneratedImage[] = [];
-  for (const item of json.data) {
-    let localUrl: string;
-    if (item.b64_json) {
-      const stored = await storeFileFromBase64(item.b64_json, "image/png");
-      localUrl = stored.url;
-    } else if (item.url) {
-      const stored = await storeFileFromUrl(item.url);
-      localUrl = stored.url;
-    } else {
-      continue;
-    }
-    results.push({
-      url: localUrl,
-      remoteUrl: item.url,
-      revisedPrompt: item.revised_prompt,
-      size: body.size,
+  return withKeyRotation(nextImageKey, async (apiKey) => {
+    const res = await fetch(`${RELAY_BASE_URL}/images/generations`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: getImageTimeoutSignal(),
     });
-  }
 
-  return results;
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`Image API HTTP ${res.status}: ${text.slice(0, 300)}`);
+    }
+
+    const json = (await res.json()) as {
+      data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
+      error?: { message: string };
+    };
+
+    if (json.error) {
+      throw new Error(`Image API error: ${json.error.message}`);
+    }
+    if (!json.data || json.data.length === 0) {
+      throw new Error("Image API returned no data");
+    }
+
+    // Persist each returned image locally so we can serve it from /uploads.
+    const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
+      storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
+      storeFileFromUrl: (url: string) => Promise<{ url: string }>;
+    };
+
+    const results: GeneratedImage[] = [];
+    for (const item of json.data) {
+      let localUrl: string;
+      if (item.b64_json) {
+        const stored = await storeFileFromBase64(item.b64_json, "image/png");
+        localUrl = stored.url;
+      } else if (item.url) {
+        const stored = await storeFileFromUrl(item.url);
+        localUrl = stored.url;
+      } else {
+        continue;
+      }
+      results.push({
+        url: localUrl,
+        remoteUrl: item.url,
+        revisedPrompt: item.revised_prompt,
+        size: body.size,
+      });
+    }
+
+    if (results.length === 0) throw new Error("Image API returned no usable images");
+    return results;
+  }, "image");
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -423,73 +560,78 @@ export async function llmEditImage(
     }];
   }
 
-  const apiKey = getImageApiKey();
-  const formData = new FormData();
-  formData.append("model", params.model ?? DEFAULT_IMAGE_MODEL);
-  formData.append("prompt", params.prompt);
-  formData.append("n", String(params.n ?? 1));
-  formData.append("size", params.size ?? "1024x1024");
+  const buildBody = (apiKey: string) => {
+    const formData = new FormData();
+    formData.append("model", params.model ?? DEFAULT_IMAGE_MODEL);
+    formData.append("prompt", params.prompt);
+    formData.append("n", String(params.n ?? 1));
+    formData.append("size", params.size ?? "1024x1024");
 
-  // OpenAI /images/edits expects a file upload
-  const blob = new Blob([Buffer.from(params.imageBuffer)], { type: "image/png" });
-  formData.append("image", blob, "input.png");
-  if (params.mask) {
-    const maskBlob = new Blob([Buffer.from(params.mask)], { type: "image/png" });
-    formData.append("mask", maskBlob, "mask.png");
-  }
-
-  const res = await fetch(`${RELAY_BASE_URL}/images/edits`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}` },
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Image edit API HTTP ${res.status}: ${text.slice(0, 300)}`);
-  }
-
-  const json = (await res.json()) as {
-    data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
-    error?: { message: string };
-  };
-
-  if (json.error) throw new Error(`Image edit API error: ${json.error.message}`);
-  if (!json.data || json.data.length === 0) throw new Error("Image edit API returned no data");
-
-  const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
-    storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
-    storeFileFromUrl: (url: string) => Promise<{ url: string }>;
-  };
-
-  const results: GeneratedImage[] = [];
-  for (const item of json.data) {
-    let localUrl: string;
-    if (item.b64_json) {
-      const stored = await storeFileFromBase64(item.b64_json, "image/png");
-      localUrl = stored.url;
-    } else if (item.url) {
-      const stored = await storeFileFromUrl(item.url);
-      localUrl = stored.url;
-    } else {
-      continue;
+    // OpenAI /images/edits expects a file upload
+    const blob = new Blob([Buffer.from(params.imageBuffer)], { type: "image/png" });
+    formData.append("image", blob, "input.png");
+    if (params.mask) {
+      const maskBlob = new Blob([Buffer.from(params.mask)], { type: "image/png" });
+      formData.append("mask", maskBlob, "mask.png");
     }
-    results.push({
-      url: localUrl,
-      remoteUrl: item.url,
-      revisedPrompt: item.revised_prompt,
-      size: params.size ?? "1024x1024",
+    return formData;
+  };
+
+  return withKeyRotation(nextImageKey, async (apiKey) => {
+    const res = await fetch(`${RELAY_BASE_URL}/images/edits`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: buildBody(apiKey),
+      signal: getImageTimeoutSignal(),
     });
-  }
-  return results;
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`Image edit API HTTP ${res.status}: ${text.slice(0, 300)}`);
+    }
+
+    const json = (await res.json()) as {
+      data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
+      error?: { message: string };
+    };
+
+    if (json.error) throw new Error(`Image edit API error: ${json.error.message}`);
+    if (!json.data || json.data.length === 0) throw new Error("Image edit API returned no data");
+
+    const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
+      storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
+      storeFileFromUrl: (url: string) => Promise<{ url: string }>;
+    };
+
+    const results: GeneratedImage[] = [];
+    for (const item of json.data) {
+      let localUrl: string;
+      if (item.b64_json) {
+        const stored = await storeFileFromBase64(item.b64_json, "image/png");
+        localUrl = stored.url;
+      } else if (item.url) {
+        const stored = await storeFileFromUrl(item.url);
+        localUrl = stored.url;
+      } else {
+        continue;
+      }
+      results.push({
+        url: localUrl,
+        remoteUrl: item.url,
+        revisedPrompt: item.revised_prompt,
+        size: params.size ?? "1024x1024",
+      });
+    }
+    if (results.length === 0) throw new Error("Image edit API returned no usable images");
+    return results;
+  }, "image");
 }
 
 // ────────────────────────────────────────────────────────────────
 // Helpers for reading local images into base64 data URLs (for vision)
 // ────────────────────────────────────────────────────────────────
 
-import { promises as fs } from "node:fs";
-import path from "node:path";
+import { getStoredFileDataUrl } from "@/lib/storage/fileStorage";
 
 /**
  * Read a local image file (relative URL like /uploads/xxx.png) and return
@@ -497,18 +639,8 @@ import path from "node:path";
  * requiring a publicly accessible URL.
  */
 export async function localImageToDataUrl(relativeUrl: string): Promise<string | null> {
-  try {
-    // Only handle local paths
-    if (!relativeUrl.startsWith("/")) return null;
-    const abs = path.join(process.cwd(), "public", relativeUrl);
-    const bytes = await fs.readFile(abs);
-    const ext = path.extname(relativeUrl).slice(1).toLowerCase();
-    const mime = ext === "jpg" ? "image/jpeg" : `image/${ext || "png"}`;
-    const b64 = Buffer.from(bytes).toString("base64");
-    return `data:${mime};base64,${b64}`;
-  } catch {
-    return null;
-  }
+  if (!relativeUrl.startsWith("/")) return null;
+  return getStoredFileDataUrl(relativeUrl);
 }
 
 function stubObject<T>(schema: z.ZodType<T>): T {

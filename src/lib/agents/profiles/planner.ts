@@ -4,6 +4,7 @@
 import { createAgentProfile } from "@/lib/dsl/factory";
 
 export const plannerAgent = createAgentProfile({
+  id: "agent_planner",
   name: "规划助手",
   role: "planner",
   description: "理解用户需求，拆解成可执行的步骤计划。",
