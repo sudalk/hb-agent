@@ -18,6 +18,8 @@ import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { GenerateMode } from "@/lib/agents/runner";
 import { ImageAnnotationEditor } from "@/components/canvas/ImageAnnotationEditor";
+import { RichTextObjectEditor } from "@/components/canvas/RichTextObjectEditor";
+import type { CanvasObject } from "@/lib/dsl/types";
 
 function timeStr(iso: string): string {
   if (!iso) return "";
@@ -30,6 +32,80 @@ const MODES: { id: GenerateMode; label: string; icon: string; hint: string }[] =
   { id: "diagram", label: "流程图", icon: "📊", hint: "Mermaid 流程图/架构图/时序图" },
   { id: "image", label: "图片", icon: "🖼️", hint: "AI 生成图片（选中图片则编辑）" },
 ];
+
+function DiagramAnnotationPanel({
+  object,
+  onCreateAnnotation,
+}: {
+  object: CanvasObject;
+  onCreateAnnotation: (nodeLabel: string, instruction: string) => Promise<void>;
+}) {
+  const [nodeId, setNodeId] = useState("");
+  const [instruction, setInstruction] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const content = object.content.kind === "diagram" ? object.content : null;
+  const nodes = content?.nodes ?? [];
+  const selectedNode = nodes.find((node) => node.id === nodeId);
+
+  if (!content) return null;
+
+  const submit = async () => {
+    if (!instruction.trim()) return;
+    setSubmitting(true);
+    try {
+      await onCreateAnnotation(selectedNode?.label ?? "", instruction.trim());
+      setInstruction("");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section className="space-y-2 rounded-lg border bg-blue-50/50 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-blue-900">流程图批注</div>
+          <div className="text-[10px] text-blue-700/80">
+            针对节点或整体提修改，AI 会带着 Mermaid 和上下游关系重做。
+          </div>
+        </div>
+        <Badge variant="secondary" className="text-[10px]">
+          {nodes.length} 节点 · {(content.edges ?? []).length} 连线
+        </Badge>
+      </div>
+
+      {nodes.length > 0 && (
+        <select
+          value={nodeId}
+          onChange={(e) => setNodeId(e.target.value)}
+          className="h-8 w-full rounded-md border border-blue-200 bg-white px-2 text-xs"
+        >
+          <option value="">整体流程图</option>
+          {nodes.slice(0, 80).map((node) => (
+            <option key={node.id} value={node.id}>
+              {node.label}
+            </option>
+          ))}
+        </select>
+      )}
+
+      <Textarea
+        value={instruction}
+        onChange={(e) => setInstruction(e.target.value)}
+        placeholder={selectedNode ? `比如：给「${selectedNode.label}」增加失败分支` : "比如：补充异常分支，简化节点命名"}
+        className="min-h-[64px] resize-none bg-white text-xs"
+      />
+      <Button
+        size="sm"
+        className="w-full text-xs"
+        onClick={submit}
+        disabled={!instruction.trim() || submitting}
+      >
+        {submitting ? "提交中..." : "✏️ 批注并重生成流程图"}
+      </Button>
+    </section>
+  );
+}
 
 export function RightPanel() {
   const canvas = useCanvasStore((s) => s.canvas);
@@ -136,6 +212,12 @@ export function RightPanel() {
     ? canvas?.objects.find((o) => o.id === selectedArr[0] && o.content.kind === "image")
     : undefined;
   const selectedImageUrl = selectedImageObj?.content.kind === "image" ? selectedImageObj.content.url : "";
+  const selectedRichTextObj = selectedArr.length === 1
+    ? canvas?.objects.find((o) => o.id === selectedArr[0] && o.content.kind === "rich_text")
+    : undefined;
+  const selectedDiagramObj = selectedArr.length === 1
+    ? canvas?.objects.find((o) => o.id === selectedArr[0] && o.content.kind === "diagram")
+    : undefined;
 
   return (
     <>
@@ -157,7 +239,15 @@ export function RightPanel() {
             <ul className="mt-2 space-y-1">
               {selectedArr.slice(0, 5).map((id) => {
                 const obj = canvas?.objects.find((o) => o.id === id);
-                const icon = obj?.content.kind === "image" ? "🖼️" : obj?.content.kind === "text" ? "📝" : "📦";
+                const icon = obj?.content.kind === "image"
+                  ? "🖼️"
+                  : obj?.content.kind === "rich_text"
+                    ? "📄"
+                    : obj?.content.kind === "diagram"
+                      ? "📊"
+                      : obj?.content.kind === "text"
+                        ? "📝"
+                        : "📦";
                 return (
                   <li key={id} className="truncate text-xs">
                     {icon} {obj?.title ?? id}
@@ -183,6 +273,29 @@ export function RightPanel() {
             </Button>
           )}
         </section>
+
+        {selectedRichTextObj && (
+          <RichTextObjectEditor object={selectedRichTextObj} />
+        )}
+
+        {selectedDiagramObj && (
+          <DiagramAnnotationPanel
+            object={selectedDiagramObj}
+            onCreateAnnotation={async (nodeLabel, instruction) => {
+              const ann = await addAnnotation({
+                target: { scope: "object", ids: [selectedDiagramObj.id] },
+                text: nodeLabel
+                  ? `流程图节点「${nodeLabel}」：${instruction}`
+                  : `流程图整体：${instruction}`,
+                intentType: "task",
+              });
+              setMode("diagram");
+              if (agentId) {
+                await createRun({ agentId, annotationId: ann.id, mode: "diagram" });
+              }
+            }}
+          />
+        )}
 
         {/* ─── 2. Mode selector ─── */}
         <section className="space-y-2">

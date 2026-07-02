@@ -8,6 +8,7 @@
 
 export const OBJECT_TYPES = [
   "text",
+  "rich_text",
   "image",
   "diagram_node",
   "code",

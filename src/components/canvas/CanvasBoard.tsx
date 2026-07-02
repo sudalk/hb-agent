@@ -27,6 +27,12 @@ function shapeIdToDslId(shapeId: string): string {
   return str.startsWith("shape:") ? str.slice(6) : str;
 }
 
+function richTextPreview(obj: CanvasObject): string {
+  if (obj.content.kind !== "rich_text") return "";
+  const text = obj.content.plain_text || obj.content.markdown.replace(/[#*_`>-]/g, "").trim();
+  return `📄 ${obj.title}\n\n${text}`.slice(0, 1800);
+}
+
 // Convert a tldraw shape back to DSL object fields
 function shapeToDslFields(shape: TLShape, editor?: Editor): { title: string; content: CanvasObject["content"]; width: number; height: number } {
   const props = (shape.props ?? {}) as Record<string, unknown>;
@@ -200,6 +206,15 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
             props: { richText: toRichText(obj.content.text.slice(0, 2000)) },
           };
         }
+        if (obj.content.kind === "rich_text") {
+          return {
+            id,
+            type: "text",
+            x,
+            y,
+            props: { richText: toRichText(richTextPreview(obj)) },
+          };
+        }
         if (obj.content.kind === "image" || obj.content.kind === "diagram") {
           const assetId = assetIdMap.get(obj.id);
           // For diagrams, use the rendered SVG dimensions (preserves aspect ratio)
@@ -226,6 +241,19 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
             x,
             y,
             props: { richText: toRichText(`📋 ${obj.title}\n\n${obj.content.rendered_summary ?? ""}`.slice(0, 2000)) },
+          };
+        }
+        if (obj.content.kind === "shape") {
+          return {
+            id,
+            type: "geo",
+            x,
+            y,
+            props: {
+              w: width,
+              h: height,
+              geo: obj.content.shape_type === "ellipse" ? "ellipse" : "rectangle",
+            },
           };
         }
         return {
@@ -318,7 +346,10 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
 
     const posChanged = shape.x !== dslObj.position.x || shape.y !== dslObj.position.y;
     const sizeChanged = fields.width !== dslObj.position.width || fields.height !== dslObj.position.height;
-    const textChanged = fields.content.kind === "text" && fields.content.text !== (dslObj.content.kind === "text" ? dslObj.content.text : "");
+    const isRichTextObject = dslObj.content.kind === "rich_text";
+    const textChanged = !isRichTextObject
+      && fields.content.kind === "text"
+      && fields.content.text !== (dslObj.content.kind === "text" ? dslObj.content.text : "");
     const imageChanged = fields.content.kind === "image"
       && (dslObj.content.kind !== "image"
         || (dslObj.content.kind === "image" && dslObj.content.url !== fields.content.url));
@@ -452,6 +483,15 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
               props: { richText: toRichText(obj.content.text.slice(0, 2000)) },
             };
           }
+          if (obj.content.kind === "rich_text") {
+            return {
+              id,
+              type: "text",
+              x,
+              y,
+              props: { richText: toRichText(richTextPreview(obj)) },
+            };
+          }
           if (obj.content.kind === "image" || obj.content.kind === "diagram") {
             const assetId = assetIdMap.get(obj.id);
             // For diagrams, use the rendered SVG dimensions (preserves aspect ratio)
@@ -477,6 +517,19 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
               x,
               y,
               props: { richText: toRichText(`📋 ${obj.title}\n\n${obj.content.rendered_summary ?? ""}`.slice(0, 2000)) },
+            };
+          }
+          if (obj.content.kind === "shape") {
+            return {
+              id,
+              type: "geo",
+              x,
+              y,
+              props: {
+                w: width,
+                h: height,
+                geo: obj.content.shape_type === "ellipse" ? "ellipse" : "rectangle",
+              },
             };
           }
           return {

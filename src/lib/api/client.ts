@@ -145,8 +145,8 @@ export const api = {
   async updateOutput(outputId: string, patch: { status?: Output["status"]; title?: string }): Promise<Output> {
     return request<Output>(`/api/outputs/${outputId}`, { method: "PATCH", body: JSON.stringify(patch) });
   },
-  async insertOutput(outputId: string, input: { strategy?: OutputInsertStrategy; targetObjectId?: string; targetRegionId?: string }): Promise<{ object: CanvasObject; relations: string[]; output: Output }> {
-    return request<{ object: CanvasObject; relations: string[]; output: Output }>(`/api/outputs/${outputId}/insert`, { method: "POST", body: JSON.stringify(input) });
+  async insertOutput(outputId: string, input: { strategy?: OutputInsertStrategy; targetObjectId?: string; targetRegionId?: string }): Promise<{ object: CanvasObject | null; relations: string[]; output: Output }> {
+    return request<{ object: CanvasObject | null; relations: string[]; output: Output }>(`/api/outputs/${outputId}/insert`, { method: "POST", body: JSON.stringify(input) });
   },
   async relayOutput(outputId: string, input: { agentId: string; text?: string }): Promise<{ annotation: Annotation; suggested_agent_id: string; next_step: string }> {
     return request<{ annotation: Annotation; suggested_agent_id: string; next_step: string }>(`/api/outputs/${outputId}/relay`, { method: "POST", body: JSON.stringify(input) });

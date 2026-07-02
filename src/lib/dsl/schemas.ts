@@ -52,6 +52,14 @@ export const objectTextContentSchema = z.object({
   format: z.enum(["plain", "markdown"]).optional(),
 });
 
+export const objectRichTextContentSchema = z.object({
+  kind: z.literal("rich_text"),
+  markdown: z.string(),
+  html: z.string().optional(),
+  json: z.record(z.string(), z.unknown()).optional(),
+  plain_text: z.string().optional(),
+});
+
 export const objectImageContentSchema = z.object({
   kind: z.literal("image"),
   url: z.string().min(1).describe("图片 URL — 可以是绝对 URL 或相对路径（如 /uploads/xxx.png）"),
@@ -97,10 +105,21 @@ export const objectDiagramContentSchema = z.object({
   mermaid_code: z.string(),
   diagram_type: z.string().optional(),
   summary: z.string().optional(),
+  nodes: z.array(z.object({
+    id: z.string(),
+    label: z.string(),
+    type: z.string().optional(),
+  })).optional(),
+  edges: z.array(z.object({
+    from: z.string(),
+    to: z.string(),
+    label: z.string().optional(),
+  })).optional(),
 });
 
 export const objectContentSchema = z.discriminatedUnion("kind", [
   objectTextContentSchema,
+  objectRichTextContentSchema,
   objectImageContentSchema,
   objectCodeContentSchema,
   objectDiagramNodeContentSchema,

@@ -103,7 +103,7 @@ function modePromptHint(mode: GenerateMode | undefined): string {
   if (mode === "image") {
     return "\n\n## 当前模式：图片\n用户选择了图片模式。你必须输出 canvas_patch 类型，并填写 image_prompt 字段（英文描述）。如果选中了图片，image_prompt 描述如何编辑；否则描述要生成什么图片。不要生成 Mermaid 或纯文本。";
   }
-  return "\n\n## 当前模式：文本\n用户选择了文本模式。你必须输出 canvas_patch 类型，在 shapes 里放 text 形状。不要生成 Mermaid 或图片。";
+  return "\n\n## 当前模式：文本\n用户选择了文本模式。你必须输出 canvas_patch 类型。正文、方案、总结、PRD 这类长文本必须放在一个主 text 形状里，使用 Markdown 段落组织，不要一行拆一个形状。不要生成 Mermaid 或图片。";
 }
 
 // Zod schemas for Planner and Reviewer (inline, not registered in the schema registry)

@@ -442,18 +442,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   async insertOutput(outputId, strategy = "branch", targetObjectId) {
-    const result = await api.insertOutput(outputId, { strategy, targetObjectId });
-    set((s) => {
-      if (!s.canvas) return s;
-      return {
-        canvas: {
-          ...s.canvas,
-          objects: [...s.canvas.objects, result.object],
-          relations: [...s.canvas.relations, ...s.canvas.relations.filter((r) => result.relations.includes(r.id))],
-          outputs: s.canvas.outputs.map((o) => (o.id === outputId ? result.output : o)),
-        },
-      };
-    });
+    await api.insertOutput(outputId, { strategy, targetObjectId });
+    const canvasId = get().canvas?.id;
+    if (!canvasId) return;
+    const freshCanvas = await api.getCanvas(canvasId);
+    set({ canvas: freshCanvas });
   },
 
   async relayOutput(outputId, input) {

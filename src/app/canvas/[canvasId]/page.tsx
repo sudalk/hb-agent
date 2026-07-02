@@ -77,14 +77,19 @@ export default function CanvasPage({ params }: { params: Promise<{ canvasId: str
 
   const handleAddText = useCallback(async () => {
     await addObject({
-      type: "text",
-      title: "文本卡片",
-      content: { kind: "text", text: "双击编辑...", format: "plain" },
+      type: "rich_text",
+      title: "新文档",
+      content: {
+        kind: "rich_text",
+        markdown: "## 新文档\n\n在右侧面板里像文档编辑器一样写正文。",
+        html: "<h2>新文档</h2><p>在右侧面板里像文档编辑器一样写正文。</p>",
+        plain_text: "新文档\n\n在右侧面板里像文档编辑器一样写正文。",
+      },
       position: {
         x: 200 + Math.random() * 200,
         y: 200 + Math.random() * 200,
-        width: 280,
-        height: 120,
+        width: 520,
+        height: 320,
       },
     });
   }, [addObject]);
@@ -123,7 +128,7 @@ export default function CanvasPage({ params }: { params: Promise<{ canvasId: str
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" className="text-xs" onClick={handleAddText}>
-            + 文本
+            + 文档
           </Button>
           <Button size="sm" variant="outline" className="text-xs" onClick={handleNewCanvas}>
             + 新画板

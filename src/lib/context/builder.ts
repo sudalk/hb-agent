@@ -356,6 +356,10 @@ function summarizeObjectContent(obj: CanvasObject): string {
   switch (obj.content.kind) {
     case "text":
       return obj.content.text.slice(0, 500) + (obj.content.text.length > 500 ? "..." : "");
+    case "rich_text": {
+      const text = obj.content.plain_text || obj.content.markdown;
+      return `[文档] ${text.slice(0, 1200)}${text.length > 1200 ? "..." : ""}`;
+    }
     case "code":
       return `\`\`\`${obj.content.language}\n${obj.content.code.slice(0, 500)}\n\`\`\``;
     case "image":

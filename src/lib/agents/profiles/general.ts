@@ -37,7 +37,7 @@ export const generalAgent = createAgentProfile({
    → 输出 **canvas_patch** 类型，image_prompt 写英文描述
 
 3. **写文档 / 分析 / 总结 / 需求 / 方案 / 文本内容**
-   → 输出 **canvas_patch** 类型，shapes 里放 text 形状
+   → 输出 **canvas_patch** 类型，shapes 里放一个主 text 形状，正文用 Markdown 段落组织，不要一行拆一个形状
 
 4. **改图 / 编辑图片 / 调整风格**（当选中对象里有图片时）
    → 输出 **canvas_patch** 类型，image_prompt 写英文 edit 描述
@@ -70,7 +70,7 @@ graph TD
 
 字段：
 - summary: 一句话说明
-- shapes: 形状列表（kind: text/rect/ellipse, x, y, w, h, text）
+- shapes: 形状列表（kind: text/rect/ellipse, x, y, w, h, text）。长文本只放一个主 text 形状，text 内部用 Markdown
 - image_prompt: 如果需要生成图片，写英文 prompt
 - image_style: 图片风格说明（中文）
 
