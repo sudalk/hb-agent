@@ -67,10 +67,17 @@ function titleFromText(text: string): string {
     ?.slice(0, 40) || "富文本";
 }
 
-export function RichTextObjectEditor({ object }: { object: CanvasObject }) {
+export function RichTextObjectEditor({
+  object,
+  onAskAi,
+}: {
+  object: CanvasObject;
+  onAskAi?: (mode: "text" | "diagram", prompt: string) => void;
+}) {
   const updateObject = useCanvasStore((s) => s.updateObject);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string>("");
+  const [selectedText, setSelectedText] = useState("");
   const content = object.content.kind === "rich_text" ? object.content : null;
   const initialHtml = useMemo(() => {
     if (!content) return "";
@@ -89,6 +96,11 @@ export function RichTextObjectEditor({ object }: { object: CanvasObject }) {
       attributes: {
         class: "rich-text-editor-content",
       },
+    },
+    onSelectionUpdate({ editor: currentEditor }) {
+      const { from, to } = currentEditor.state.selection;
+      const text = from === to ? "" : currentEditor.state.doc.textBetween(from, to, "\n").trim();
+      setSelectedText(text.slice(0, 1200));
     },
     immediatelyRender: false,
   });
@@ -158,6 +170,36 @@ export function RichTextObjectEditor({ object }: { object: CanvasObject }) {
         {toolbarButton("加粗", editor.isActive("bold"), () => editor.chain().focus().toggleBold().run(), <Bold className="h-3.5 w-3.5" />)}
         {toolbarButton("斜体", editor.isActive("italic"), () => editor.chain().focus().toggleItalic().run(), <Italic className="h-3.5 w-3.5" />)}
         {toolbarButton("列表", editor.isActive("bulletList"), () => editor.chain().focus().toggleBulletList().run(), <List className="h-3.5 w-3.5" />)}
+      </div>
+
+      <div className="grid grid-cols-3 gap-1">
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          disabled={!selectedText || !onAskAi}
+          onClick={() => onAskAi?.("text", `总结这段文字，保留关键结论：\n\n${selectedText}`)}
+        >
+          总结选中
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          disabled={!selectedText || !onAskAi}
+          onClick={() => onAskAi?.("text", `改写这段文字，让表达更清晰、更自然：\n\n${selectedText}`)}
+        >
+          改写选中
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          disabled={!selectedText || !onAskAi}
+          onClick={() => onAskAi?.("diagram", `把这段文字转成流程图：\n\n${selectedText}`)}
+        >
+          转流程图
+        </Button>
       </div>
 
       <div className="min-h-72 rounded-md border bg-white">

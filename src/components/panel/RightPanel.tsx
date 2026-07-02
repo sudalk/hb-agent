@@ -378,7 +378,13 @@ export function RightPanel() {
         )}
 
         {selectedRichTextObj && (
-          <RichTextObjectEditor object={selectedRichTextObj} />
+          <RichTextObjectEditor
+            object={selectedRichTextObj}
+            onAskAi={(nextMode, prompt) => {
+              setMode(nextMode);
+              setText(prompt);
+            }}
+          />
         )}
 
         {selectedDiagramObj && (
