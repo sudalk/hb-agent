@@ -144,10 +144,15 @@ export function RightPanel() {
 
   const selectedArr = [...selectedObjectIds];
   const activeRun = canvas?.agent_runs.find((r) => r.id === activeRunId);
+  const selectedObjects = selectedArr
+    .map((id) => canvas?.objects.find((o) => o.id === id))
+    .filter(Boolean);
   const hasImage = selectedArr.some((id) => {
     const obj = canvas?.objects.find((o) => o.id === id);
     return obj?.content.kind === "image";
   });
+  const hasTextLike = selectedObjects.some((obj) => obj?.content.kind === "text" || obj?.content.kind === "rich_text");
+  const hasDiagram = selectedObjects.some((obj) => obj?.content.kind === "diagram");
 
   // Auto-switch to image mode when user selects an image (convenience)
   useEffect(() => {
@@ -273,6 +278,104 @@ export function RightPanel() {
             </Button>
           )}
         </section>
+
+        {selectedArr.length > 0 && (
+          <section className="space-y-2 rounded-lg border bg-background p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-muted-foreground">快捷动作</span>
+              <span className="text-[10px] text-muted-foreground">填好提示词后再生成</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {hasTextLike && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setMode("text");
+                      setText("总结选中内容，保留关键结论和待办。");
+                    }}
+                  >
+                    总结
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setMode("text");
+                      setText("改写选中内容，让结构更清晰、表达更自然。");
+                    }}
+                  >
+                    改写
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setMode("diagram");
+                      setText("把选中内容整理成流程图，补齐关键分支。");
+                    }}
+                  >
+                    转流程图
+                  </Button>
+                </>
+              )}
+              {hasDiagram && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setMode("diagram");
+                      setText("给选中的流程图补充异常分支，并保持原有主流程不变。");
+                    }}
+                  >
+                    补异常
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setMode("diagram");
+                      setText("简化选中的流程图，减少冗余节点，让节点命名更短。");
+                    }}
+                  >
+                    简化图
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setMode("text");
+                      setText("把选中的流程图转成一段清晰的流程说明。");
+                    }}
+                  >
+                    转说明
+                  </Button>
+                </>
+              )}
+              {hasImage && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  onClick={() => {
+                    setMode("image");
+                    setText("基于选中图片做局部精修，保持主体一致。");
+                  }}
+                >
+                  图片精修
+                </Button>
+              )}
+            </div>
+          </section>
+        )}
 
         {selectedRichTextObj && (
           <RichTextObjectEditor object={selectedRichTextObj} />
