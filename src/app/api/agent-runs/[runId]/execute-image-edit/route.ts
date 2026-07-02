@@ -87,7 +87,7 @@ async function runImageEdit(
     throw new Error("Cannot read original image");
   }
 
-  // Step 2: Send both images to gpt-5.5 vision → get structured edit prompt
+  // Step 2: Send both images to vision → get structured edit prompt
   const visionSystem = `你是一个图片编辑助手。用户在图片上画了批注（文字+箭头），箭头指向需要修改的部位。
 你要：
 1. 看原图和批注图
@@ -109,7 +109,7 @@ async function runImageEdit(
   ];
 
   const editPrompt = await llmGenerateText({
-    model: "gpt-5.5",
+    model: "gpt-5.4",
     system: visionSystem,
     messages: visionMessages,
     temperature: 0.3,

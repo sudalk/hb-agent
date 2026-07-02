@@ -52,7 +52,7 @@ export const plannerAgent = createAgentProfile({
   "notes": "使用 Mermaid graph TD 语法，节点要清晰"
 }`,
   outputSchemaId: "canvas_patch",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.3,
   maxContextTokens: 10000,
 });

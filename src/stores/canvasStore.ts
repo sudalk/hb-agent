@@ -347,11 +347,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   async confirmPlanRun(runId, planOverride) {
     // Call the execute-plan API to resume Generator + Reviewer
-    await fetch(`/api/agent-runs/${runId}/execute-plan`, {
+    const resp = await fetch(`/api/agent-runs/${runId}/execute-plan`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plan: planOverride ?? undefined }),
     });
+    const result = await resp.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+    if (!resp.ok || result?.ok === false) {
+      throw new Error(result?.error ?? `Execute plan failed: ${resp.status}`);
+    }
     // Immediately refresh to get the "executing" status
     await get().refreshRun(runId);
   },

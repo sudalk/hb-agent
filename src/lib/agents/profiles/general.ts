@@ -85,7 +85,7 @@ graph TD
 - image_prompt 用英文，描述详细
 - 不要输出任何 JSON 之外的内容`,
   outputSchemaId: "diagram", // default; runner overrides based on request
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.7,
   maxContextTokens: 10000,
 });

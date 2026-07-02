@@ -41,7 +41,7 @@ export const architectureAgent = createAgentProfile({
 - data_flow 用一段文字描述主要请求路径，不要画图（图由前端渲染）。
 - tradeoffs 至少给出 2 个取舍点。`,
   outputSchemaId: "architecture",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.6,
   maxContextTokens: 10000,
 });

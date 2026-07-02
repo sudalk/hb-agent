@@ -36,7 +36,7 @@ export const productAgent = createAgentProfile({
 - 字段值要具体、可落地，不要写"待补充"。
 - 如果某个字段确实无法填充，留空字符串而不是"TODO"。`,
   outputSchemaId: "requirement_spec",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.7,
   maxContextTokens: 8000,
 });

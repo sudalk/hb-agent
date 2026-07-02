@@ -73,28 +73,23 @@ export async function POST(req: NextRequest) {
     //    that's triggered separately by POST /execute-plan after the user
     //    confirms). Planner takes 5-15s; the HTTP request has no duration
     //    limit while the client is connected.
-    const hasSelectedImage = ctx.selection.objects.some((o) => o.content.kind === "image");
-    const isAnnotatedImageEdit = body.mode === "image" && hasSelectedImage;
-
-    if (!isAnnotatedImageEdit) {
-      try {
-        await executeAgentRun({
-          runId,
-          agent,
-          ctx,
-          triggerAnnotation: annotation ?? undefined,
-          canvasId: body.canvasId,
-          selectionId: body.selectionId,
-          mode: body.mode,
-        });
-      } catch (err) {
-        console.error("[agent-run] planner failed:", err);
-        await updateAgentRun(runId, {
-          status: "failed",
-          error: err instanceof Error ? err.message : String(err),
-          finishedAt: new Date().toISOString(),
-        }).catch(() => {});
-      }
+    try {
+      await executeAgentRun({
+        runId,
+        agent,
+        ctx,
+        triggerAnnotation: annotation ?? undefined,
+        canvasId: body.canvasId,
+        selectionId: body.selectionId,
+        mode: body.mode,
+      });
+    } catch (err) {
+      console.error("[agent-run] planner failed:", err);
+      await updateAgentRun(runId, {
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+        finishedAt: new Date().toISOString(),
+      }).catch(() => {});
     }
 
     const final = await getAgentRunById(runId);

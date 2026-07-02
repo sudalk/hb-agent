@@ -20,6 +20,7 @@ import type { GenerateMode } from "@/lib/agents/runner";
 import { ImageAnnotationEditor } from "@/components/canvas/ImageAnnotationEditor";
 import { RichTextObjectEditor } from "@/components/canvas/RichTextObjectEditor";
 import type { CanvasObject } from "@/lib/dsl/types";
+import { cn } from "@/lib/utils/cn";
 
 function timeStr(iso: string): string {
   if (!iso) return "";
@@ -38,22 +39,40 @@ function DiagramAnnotationPanel({
   onCreateAnnotation,
 }: {
   object: CanvasObject;
-  onCreateAnnotation: (nodeLabel: string, instruction: string) => Promise<void>;
+  onCreateAnnotation: (nodeLabel: string, instruction: string, mode?: GenerateMode) => Promise<void>;
 }) {
   const [nodeId, setNodeId] = useState("");
   const [instruction, setInstruction] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const content = object.content.kind === "diagram" ? object.content : null;
   const nodes = content?.nodes ?? [];
+  const edges = content?.edges ?? [];
   const selectedNode = nodes.find((node) => node.id === nodeId);
+  const upstream = selectedNode
+    ? edges
+      .filter((edge) => edge.to === selectedNode.id)
+      .map((edge) => nodes.find((node) => node.id === edge.from)?.label ?? edge.from)
+    : [];
+  const downstream = selectedNode
+    ? edges
+      .filter((edge) => edge.from === selectedNode.id)
+      .map((edge) => nodes.find((node) => node.id === edge.to)?.label ?? edge.to)
+    : [];
 
   if (!content) return null;
+
+  const quickActions: Array<{ label: string; instruction: string; mode?: GenerateMode }> = [
+    { label: "补异常分支", instruction: "给整个流程图补充必要的异常分支，保持原有主流程不变。", mode: "diagram" },
+    { label: "简化流程", instruction: "简化整个流程图，合并冗余节点，让节点命名更短、更清楚。", mode: "diagram" },
+    { label: "查逻辑漏洞", instruction: "检查这个流程图里的逻辑漏洞、缺失分支和前后不一致之处，并重画成更严谨的版本。", mode: "diagram" },
+    { label: "转说明文档", instruction: "把这个流程图转成一段结构清晰的流程说明文档，包含主流程、异常分支和注意事项。", mode: "text" },
+  ];
 
   const submit = async () => {
     if (!instruction.trim()) return;
     setSubmitting(true);
     try {
-      await onCreateAnnotation(selectedNode?.label ?? "", instruction.trim());
+      await onCreateAnnotation(selectedNode?.label ?? "", instruction.trim(), "diagram");
       setInstruction("");
     } finally {
       setSubmitting(false);
@@ -61,53 +80,154 @@ function DiagramAnnotationPanel({
   };
 
   return (
-    <section className="space-y-2 rounded-lg border bg-blue-50/50 p-3">
+    <section className="space-y-3 rounded-lg border bg-blue-50/50 p-3">
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-blue-900">流程图批注</div>
           <div className="text-[10px] text-blue-700/80">
-            针对节点或整体提修改，AI 会带着 Mermaid 和上下游关系重做。
+            先整体优化，也可以展开节点逐个改。
           </div>
         </div>
         <Badge variant="secondary" className="text-[10px]">
-          {nodes.length} 节点 · {(content.edges ?? []).length} 连线
+          {nodes.length} 节点 · {edges.length} 连线
         </Badge>
       </div>
 
-      {nodes.length > 0 && (
-        <select
-          value={nodeId}
-          onChange={(e) => setNodeId(e.target.value)}
-          className="h-8 w-full rounded-md border border-blue-200 bg-white px-2 text-xs"
-        >
-          <option value="">整体流程图</option>
-          {nodes.slice(0, 80).map((node) => (
-            <option key={node.id} value={node.id}>
-              {node.label}
-            </option>
-          ))}
-        </select>
-      )}
+      <div className="grid grid-cols-2 gap-1.5">
+        {quickActions.map((action) => (
+          <Button
+            key={action.label}
+            size="sm"
+            variant="outline"
+            className="h-8 bg-white text-xs"
+            onClick={() => onCreateAnnotation("", action.instruction, action.mode)}
+          >
+            {action.label}
+          </Button>
+        ))}
+      </div>
 
-      <Textarea
-        value={instruction}
-        onChange={(e) => setInstruction(e.target.value)}
-        placeholder={selectedNode ? `比如：给「${selectedNode.label}」增加失败分支` : "比如：补充异常分支，简化节点命名"}
-        className="min-h-[64px] resize-none bg-white text-xs"
-      />
-      <Button
-        size="sm"
-        className="w-full text-xs"
-        onClick={submit}
-        disabled={!instruction.trim() || submitting}
-      >
-        {submitting ? "提交中..." : "✏️ 批注并重生成流程图"}
-      </Button>
+      <details className="group rounded-md border border-blue-100 bg-white/70 p-2">
+        <summary className="cursor-pointer select-none text-xs font-medium text-blue-900">
+          精准修改某个节点
+        </summary>
+        <div className="mt-2 space-y-2">
+          {nodes.length > 0 ? (
+            <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+              {nodes.slice(0, 80).map((node) => (
+                <button
+                  key={node.id}
+                  type="button"
+                  onClick={() => setNodeId(node.id)}
+                  className={cn(
+                    "w-full rounded border px-2 py-1.5 text-left text-[11px] transition-colors",
+                    nodeId === node.id
+                      ? "border-blue-400 bg-blue-100 text-blue-900"
+                      : "border-blue-100 bg-white text-gray-700 hover:bg-blue-50",
+                  )}
+                >
+                  {node.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[10px] text-muted-foreground">这个流程图还没有解析出节点，可直接用上方整体优化。</p>
+          )}
+
+          {selectedNode && (
+            <div className="rounded border border-blue-100 bg-white p-2 text-[10px] text-blue-900">
+              <div className="font-semibold">{selectedNode.label}</div>
+              <div className="mt-1 text-blue-700/80">
+                上游：{upstream.length > 0 ? upstream.join("、") : "无"} · 下游：{downstream.length > 0 ? downstream.join("、") : "无"}
+              </div>
+            </div>
+          )}
+
+          <Textarea
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            placeholder={selectedNode ? `比如：给「${selectedNode.label}」增加失败分支` : "先点一个节点，再写要怎么改"}
+            className="min-h-[64px] resize-none bg-white text-xs"
+          />
+          <Button
+            size="sm"
+            className="w-full text-xs"
+            onClick={submit}
+            disabled={!selectedNode || !instruction.trim() || submitting}
+          >
+            {submitting ? "提交中..." : "批注节点并重生成"}
+          </Button>
+        </div>
+      </details>
     </section>
   );
 }
 
-export function RightPanel() {
+function ImageRunProgress({
+  run,
+}: {
+  run: {
+    status: string;
+    created_at?: string;
+    progress?: Array<{ step: string; status: string; note?: string }>;
+  };
+}) {
+  const progressText = (run.progress ?? []).map((p) => `${p.step} ${p.note ?? ""}`).join(" ");
+  const steps = [
+    { label: "读取原图", match: /读取|原图|图片/ },
+    { label: "理解批注", match: /Vision|读图|理解|批注/ },
+    { label: "生成改图指令", match: /prompt|指令|提示词|Vision/ },
+    { label: "调用图片模型", match: /gpt-image|图片模型|编辑|生成中/ },
+    { label: "保存结果", match: /保存|Output|产物|生成完成/ },
+    { label: "等待确认", match: /等待确认|awaiting/ },
+  ];
+  let currentIndex = 0;
+  steps.forEach((step, index) => {
+    if (step.match.test(progressText)) currentIndex = Math.max(currentIndex, index);
+  });
+  if (run.status === "awaiting_confirmation" || run.status === "succeeded") currentIndex = 5;
+  const elapsed = run.created_at ? Math.floor((Date.now() - new Date(run.created_at).getTime()) / 1000) : 0;
+
+  return (
+    <div className="space-y-2 rounded border bg-purple-50/50 p-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-semibold text-purple-900">图片生成进度</span>
+        {elapsed > 0 && <span className="text-[10px] text-purple-700/80">{elapsed}s</span>}
+      </div>
+      <div className="grid grid-cols-3 gap-1">
+        {steps.map((step, index) => {
+          const done = index < currentIndex || run.status === "succeeded";
+          const active = index === currentIndex && !done;
+          return (
+            <div
+              key={step.label}
+              className={cn(
+                "rounded border px-1.5 py-1 text-center text-[10px]",
+                done
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : active
+                    ? "border-purple-300 bg-white text-purple-800 shadow-sm"
+                    : "border-purple-100 bg-white/60 text-muted-foreground",
+              )}
+            >
+              {done ? "✓ " : active ? "▶ " : "○ "}
+              {step.label}
+            </div>
+          );
+        })}
+      </div>
+      {elapsed > 20 && run.status !== "awaiting_confirmation" && run.status !== "succeeded" && (
+        <p className="text-[10px] text-purple-700/80">
+          图片模型通常会慢一些，进度还在轮询；超过 60 秒也先别重复点，避免排队生成多张。
+        </p>
+      )}
+    </div>
+  );
+}
+
+type WorkspaceTab = "generate" | "edit" | "result" | "history";
+
+export function RightPanel({ workspaceMode = false }: { workspaceMode?: boolean }) {
   const canvas = useCanvasStore((s) => s.canvas);
   const agents = useCanvasStore((s) => s.agents);
   const selectedObjectIds = useCanvasStore((s) => s.selectedObjectIds);
@@ -136,6 +256,9 @@ export function RightPanel() {
   const [productFeedback, setProductFeedback] = useState("");
   const [showPlanFeedback, setShowPlanFeedback] = useState(false);
   const [showProductFeedback, setShowProductFeedback] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("generate");
+  const [executingPlanRunId, setExecutingPlanRunId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
 
   // Auto-pick first agent
   useEffect(() => {
@@ -179,16 +302,27 @@ export function RightPanel() {
     }
   }, [activeRunId, activeRun, refreshRun]);
 
+  useEffect(() => {
+    if (!executingPlanRunId) return;
+    const t = setInterval(() => refreshRun(executingPlanRunId), 1000);
+    return () => clearInterval(t);
+  }, [executingPlanRunId, refreshRun]);
+
+  useEffect(() => {
+    setActionError("");
+  }, [activeRunId]);
+
   const handleRun = async () => {
     if (!text.trim() || !agentId) return;
     setRunning(true);
     try {
+      const requestText = mode === "image" ? `图片任务：${text.trim()}` : text.trim();
       const target = selectedArr.length > 0
         ? { scope: "object" as const, ids: selectedArr }
         : { scope: "canvas" as const, ids: [] };
       const ann = await addAnnotation({
         target,
-        text: text.trim(),
+        text: requestText,
       });
       await createRun({ agentId, annotationId: ann.id, mode });
       setText("");
@@ -223,12 +357,71 @@ export function RightPanel() {
   const selectedDiagramObj = selectedArr.length === 1
     ? canvas?.objects.find((o) => o.id === selectedArr[0] && o.content.kind === "diagram")
     : undefined;
+  const activeOutputBody = activeRun?.output_id
+    ? canvas?.outputs.find((o) => o.id === activeRun.output_id)?.content.body as Record<string, unknown> | undefined
+    : undefined;
+  const activeAnnotationText = activeRun ? runAnnotationText(activeRun) : "";
+  const activeRunIsImage = !!activeRun && (
+    activeRun.plan?.mode === "image"
+    || activeAnnotationText.includes("图片")
+    || activeAnnotationText.includes("精修")
+    || typeof activeOutputBody?.generated_image_url === "string"
+  );
+  const activeRunIsResult = !!activeRun && (
+    activeRun.status === "awaiting_plan_confirmation"
+    || activeRun.status === "awaiting_confirmation"
+    || activeRun.status === "succeeded"
+    || activeRun.status === "failed"
+  );
+  const showGenerateTab = !workspaceMode || workspaceTab === "generate";
+  const showEditTab = !workspaceMode || workspaceTab === "edit";
+  const showResultTab = !workspaceMode || workspaceTab === "result";
+  const showHistoryTab = !workspaceMode || workspaceTab === "history";
+
+  useEffect(() => {
+    if (!workspaceMode) return;
+    if (activeRunIsResult || activeRun) {
+      setWorkspaceTab("result");
+      return;
+    }
+    if (selectedRichTextObj || selectedDiagramObj || selectedImageObj) {
+      setWorkspaceTab("edit");
+      return;
+    }
+    setWorkspaceTab("generate");
+  }, [workspaceMode, activeRun, activeRunIsResult, selectedRichTextObj, selectedDiagramObj, selectedImageObj]);
 
   return (
     <>
     <ScrollArea className="h-full">
       <div className="space-y-4 p-4">
+        {workspaceMode && (
+          <div className="sticky top-0 z-10 -mx-4 -mt-4 border-b bg-background/95 px-4 py-3 backdrop-blur">
+            <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
+              {([
+                ["generate", "生成"],
+                ["edit", "编辑"],
+                ["result", "结果"],
+                ["history", "历史"],
+              ] as Array<[WorkspaceTab, string]>).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setWorkspaceTab(tab)}
+                  className={cn(
+                    "h-8 rounded-md text-xs font-medium transition-colors",
+                    workspaceTab === tab ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* ─── 1. Selection summary ─── */}
+        {showGenerateTab && (
         <section className="rounded-lg border bg-muted/30 p-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-muted-foreground">当前选中</span>
@@ -266,20 +459,10 @@ export function RightPanel() {
               )}
             </ul>
           )}
-          {/* Annotate image button — only when exactly one image is selected */}
-          {selectedImageObj && selectedImageUrl && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setAnnotationEditor({ imageUrl: selectedImageUrl, runId: activeRunId ?? "" })}
-              className="mt-2 w-full text-xs"
-            >
-              ✏️ 批注图片精修
-            </Button>
-          )}
         </section>
+        )}
 
-        {selectedArr.length > 0 && (
+        {showGenerateTab && selectedArr.length > 0 && (
           <section className="space-y-2 rounded-lg border bg-background p-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-muted-foreground">快捷动作</span>
@@ -377,7 +560,7 @@ export function RightPanel() {
           </section>
         )}
 
-        {selectedRichTextObj && (
+        {showEditTab && selectedRichTextObj && (
           <RichTextObjectEditor
             object={selectedRichTextObj}
             onAskAi={(nextMode, prompt) => {
@@ -387,10 +570,10 @@ export function RightPanel() {
           />
         )}
 
-        {selectedDiagramObj && (
+        {showEditTab && selectedDiagramObj && (
           <DiagramAnnotationPanel
             object={selectedDiagramObj}
-            onCreateAnnotation={async (nodeLabel, instruction) => {
+            onCreateAnnotation={async (nodeLabel, instruction, nextMode = "diagram") => {
               const ann = await addAnnotation({
                 target: { scope: "object", ids: [selectedDiagramObj.id] },
                 text: nodeLabel
@@ -398,15 +581,39 @@ export function RightPanel() {
                   : `流程图整体：${instruction}`,
                 intentType: "task",
               });
-              setMode("diagram");
+              setMode(nextMode);
               if (agentId) {
-                await createRun({ agentId, annotationId: ann.id, mode: "diagram" });
+                await createRun({ agentId, annotationId: ann.id, mode: nextMode });
               }
             }}
           />
         )}
 
+        {showEditTab && selectedImageObj && selectedImageUrl && (
+          <section className="space-y-2 rounded-lg border bg-purple-50/50 p-3">
+            <div>
+              <div className="text-xs font-semibold text-purple-900">图片精修</div>
+              <div className="text-[10px] text-purple-700/80">批注后会显示读取、理解、生成、保存的进度。</div>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAnnotationEditor({ imageUrl: selectedImageUrl, runId: activeRunId ?? "" })}
+              className="w-full bg-white text-xs"
+            >
+              批注图片精修
+            </Button>
+          </section>
+        )}
+
+        {workspaceMode && showEditTab && !selectedRichTextObj && !selectedDiagramObj && !selectedImageObj && (
+          <section className="rounded-lg border bg-muted/30 p-4 text-xs text-muted-foreground">
+            选中文档、流程图或图片后，这里会切到对应的编辑工具。
+          </section>
+        )}
+
         {/* ─── 2. Mode selector ─── */}
+        {showGenerateTab && (
         <section className="space-y-2">
           <label className="text-xs font-semibold text-muted-foreground">生成模式</label>
           <div className="grid grid-cols-3 gap-1.5">
@@ -429,8 +636,10 @@ export function RightPanel() {
             {MODES.find((m) => m.id === mode)?.hint}
           </p>
         </section>
+        )}
 
         {/* ─── 3. Prompt input ─── */}
+        {showGenerateTab && (
         <section className="space-y-2">
           <label className="text-xs font-semibold text-muted-foreground">描述你想要的</label>
           <Textarea
@@ -456,9 +665,10 @@ export function RightPanel() {
             {running ? "提交中..." : `✨ 生成${mode === "diagram" ? "流程图" : mode === "image" ? "图片" : "文本"}`}
           </Button>
         </section>
+        )}
 
         {/* ─── 4. Active run: goal + trace + preview + confirm ─── */}
-        {activeRun && activeRun.status !== "failed" && (
+        {showResultTab && activeRun && activeRun.status !== "failed" && (
           <section className="space-y-3 rounded-lg border p-3 bg-card">
             {/* Goal header */}
             <div className="space-y-1">
@@ -482,6 +692,16 @@ export function RightPanel() {
                 🎯 {runAnnotationText(activeRun)}
               </p>
             </div>
+
+            {actionError && (
+              <div className="rounded border border-red-200 bg-red-50 p-2 text-[10px] text-red-700">
+                {actionError}
+              </div>
+            )}
+
+            {activeRunIsImage && (
+              <ImageRunProgress run={activeRun} />
+            )}
 
             {/* Step trace (black terminal) */}
             {activeRun.progress && activeRun.progress.length > 0 && (
@@ -549,10 +769,23 @@ export function RightPanel() {
                 <div className="flex gap-2 pt-1">
                   <Button
                     size="sm"
-                    onClick={() => confirmPlanRun(activeRun.id)}
+                    onClick={async () => {
+                      setActionError("");
+                      setExecutingPlanRunId(activeRun.id);
+                      try {
+                        await confirmPlanRun(activeRun.id);
+                      } catch (e) {
+                        const message = e instanceof Error ? e.message : String(e);
+                        setActionError(message);
+                        console.error("execute plan failed", e);
+                      } finally {
+                        setExecutingPlanRunId(null);
+                      }
+                    }}
+                    disabled={executingPlanRunId === activeRun.id}
                     className="flex-1 text-xs"
                   >
-                    ✅ 按计划执行
+                    {executingPlanRunId === activeRun.id ? "执行中..." : "按计划执行"}
                   </Button>
                   <Button
                     size="sm"
@@ -708,7 +941,11 @@ export function RightPanel() {
 
             {/* Running hint */}
             {["pending", "planning", "running", "executing", "reviewing"].includes(activeRun.status) && (
-              <p className="text-[10px] text-muted-foreground">gpt-5.5 思考中，通常 10-40 秒...</p>
+              <p className="text-[10px] text-muted-foreground">
+                {activeRunIsImage
+                  ? "图片任务处理中：先生成改图指令，再调用图片模型。图生图通常 40-90 秒。"
+                  : "gpt-5.5 思考中，通常 10-40 秒..."}
+              </p>
             )}
 
             {/* Succeeded result */}
@@ -724,7 +961,7 @@ export function RightPanel() {
         )}
 
         {/* ─── 4b. Failed run ─── */}
-        {activeRun && activeRun.status === "failed" && (
+        {showResultTab && activeRun && activeRun.status === "failed" && (
           <section className="space-y-2 rounded-lg border border-red-300 bg-red-50 p-3">
             <span className="text-xs font-semibold text-red-700">❌ 生成失败</span>
             {activeRun.error && (
@@ -754,7 +991,14 @@ export function RightPanel() {
             </Button>
           </section>
         )}
-        {historyRuns.length > 0 && (
+
+        {workspaceMode && showResultTab && !activeRun && (
+          <section className="rounded-lg border bg-muted/30 p-4 text-xs text-muted-foreground">
+            暂无正在执行或待确认的任务。
+          </section>
+        )}
+
+        {showHistoryTab && historyRuns.length > 0 && (
           <section className="space-y-1">
             <button
               onClick={() => setHistoryExpanded(!historyExpanded)}
@@ -883,6 +1127,12 @@ export function RightPanel() {
                 })}
               </div>
             )}
+          </section>
+        )}
+
+        {workspaceMode && showHistoryTab && historyRuns.length === 0 && (
+          <section className="rounded-lg border bg-muted/30 p-4 text-xs text-muted-foreground">
+            暂无历史记录。
           </section>
         )}
       </div>

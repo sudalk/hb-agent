@@ -47,7 +47,7 @@ export const designAgent = createAgentProfile({
 - size 默认 1024x1024，除非用户明确要求其他尺寸。
 - style_hint 是给用户看的简短说明，告诉他们这张图的方向。`,
   outputSchemaId: "image_generation",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.8,
   maxContextTokens: 6000,
 });
