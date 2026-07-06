@@ -16,6 +16,7 @@ import { useEffect, useRef, useCallback } from "react";
 import "tldraw/tldraw.css";
 import { useCanvasStore } from "@/stores/canvasStore";
 import type { CanvasObject } from "@/lib/dsl/types";
+import type { ShapeType } from "@/lib/dsl/constants";
 import { makeId } from "@/lib/utils/cn";
 
 // tldraw 5.x requires shape IDs to be branded as `shape:xxx`.
@@ -34,6 +35,31 @@ function richTextPreview(obj: CanvasObject): string {
 }
 
 // Convert a tldraw shape back to DSL object fields
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function inferShapeType(shape: TLShape): ShapeType {
+  const props = asRecord(shape.props);
+  if (shape.type === "arrow" || shape.type === "line" || shape.type === "draw") return "line";
+  if (shape.type === "geo" && props.geo === "ellipse") return "ellipse";
+  return "rect";
+}
+
+function makeShapeContent(shape: TLShape): CanvasObject["content"] {
+  const props = asRecord(shape.props);
+  return {
+    kind: "shape",
+    shape_type: inferShapeType(shape),
+    props: {
+      tldrawType: shape.type,
+      ...props,
+    },
+  };
+}
+
 function shapeToDslFields(shape: TLShape, editor?: Editor): { title: string; content: CanvasObject["content"]; width: number; height: number } {
   const props = (shape.props ?? {}) as Record<string, unknown>;
   if (shape.type === "text") {
@@ -71,12 +97,103 @@ function shapeToDslFields(shape: TLShape, editor?: Editor): { title: string; con
       height: h,
     };
   }
-  // geo shape → code content placeholder (so it persists as a "box")
+  // tldraw shape → DSL shape content. Keep the original tldraw props so
+  // rectangles, ellipses, arrows, and other manual drawings can round-trip.
   return {
     title: "图形",
-    content: { kind: "text", text: "", format: "plain" },
+    content: makeShapeContent(shape),
     width: typeof props.w === "number" ? props.w : 200,
     height: typeof props.h === "number" ? props.h : 200,
+  };
+}
+
+function objectTypeForContent(content: CanvasObject["content"]): CanvasObject["type"] {
+  if (content.kind === "text") return "text";
+  if (content.kind === "image") return "image";
+  if (content.kind === "shape") return "shape";
+  return "shape";
+}
+
+function objectToTldrawShape(obj: CanvasObject, assetId?: string) {
+  const { x, y, width, height } = obj.position;
+  const id = dslIdToShapeId(obj.id);
+  if (obj.content.kind === "text") {
+    return {
+      id,
+      type: "text",
+      x,
+      y,
+      props: { richText: toRichText(obj.content.text.slice(0, 2000)) },
+    };
+  }
+  if (obj.content.kind === "rich_text") {
+    return {
+      id,
+      type: "text",
+      x,
+      y,
+      props: { richText: toRichText(richTextPreview(obj)) },
+    };
+  }
+  if (obj.content.kind === "image" || obj.content.kind === "diagram") {
+    const renderedW = (obj as { _renderedW?: number })._renderedW;
+    const renderedH = (obj as { _renderedH?: number })._renderedH;
+    return {
+      id,
+      type: "image",
+      x,
+      y,
+      props: {
+        assetId,
+        w: renderedW && renderedH ? renderedW : width,
+        h: renderedW && renderedH ? renderedH : height,
+      },
+      meta: {},
+    };
+  }
+  if (obj.content.kind === "output") {
+    return {
+      id,
+      type: "text",
+      x,
+      y,
+      props: { richText: toRichText(`📋 ${obj.title}\n\n${obj.content.rendered_summary ?? ""}`.slice(0, 2000)) },
+    };
+  }
+  if (obj.content.kind === "shape") {
+    const props = asRecord(obj.content.props);
+    const tldrawType = typeof props.tldrawType === "string" ? props.tldrawType : "geo";
+    const { tldrawType: _tldrawType, ...shapeProps } = props;
+    if (tldrawType === "geo") {
+      return {
+        id,
+        type: "geo",
+        x,
+        y,
+        props: {
+          ...shapeProps,
+          w: typeof shapeProps.w === "number" ? shapeProps.w : width,
+          h: typeof shapeProps.h === "number" ? shapeProps.h : height,
+          geo: typeof shapeProps.geo === "string"
+            ? shapeProps.geo
+            : obj.content.shape_type === "ellipse" ? "ellipse" : "rectangle",
+        },
+      };
+    }
+    return {
+      id,
+      type: tldrawType,
+      x,
+      y,
+      props: shapeProps,
+    };
+  }
+  return {
+    id,
+    type: "geo",
+    x,
+    y,
+    props: { w: width, h: height, geo: "rectangle" },
   };
 }
 
@@ -194,75 +311,9 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
       }
       // Second pass: create shapes
       const shapes = canvas.objects.map((obj) => {
-        const { x, y, width, height } = obj.position;
-        const id = dslIdToShapeId(obj.id);
-        knownShapeIds.current.add(String(id));
-        if (obj.content.kind === "text") {
-          return {
-            id,
-            type: "text",
-            x,
-            y,
-            props: { richText: toRichText(obj.content.text.slice(0, 2000)) },
-          };
-        }
-        if (obj.content.kind === "rich_text") {
-          return {
-            id,
-            type: "text",
-            x,
-            y,
-            props: { richText: toRichText(richTextPreview(obj)) },
-          };
-        }
-        if (obj.content.kind === "image" || obj.content.kind === "diagram") {
-          const assetId = assetIdMap.get(obj.id);
-          // For diagrams, use the rendered SVG dimensions (preserves aspect ratio)
-          const renderedW = (obj as { _renderedW?: number })._renderedW;
-          const renderedH = (obj as { _renderedH?: number })._renderedH;
-          return {
-            id,
-            type: "image",
-            x,
-            y,
-            props: {
-              assetId,
-              w: renderedH && renderedW ? renderedW : width,
-              h: renderedH && renderedW ? renderedH : height,
-            },
-            meta: {},
-          };
-        }
-        // output kind → text shape with summary
-        if (obj.content.kind === "output") {
-          return {
-            id,
-            type: "text",
-            x,
-            y,
-            props: { richText: toRichText(`📋 ${obj.title}\n\n${obj.content.rendered_summary ?? ""}`.slice(0, 2000)) },
-          };
-        }
-        if (obj.content.kind === "shape") {
-          return {
-            id,
-            type: "geo",
-            x,
-            y,
-            props: {
-              w: width,
-              h: height,
-              geo: obj.content.shape_type === "ellipse" ? "ellipse" : "rectangle",
-            },
-          };
-        }
-        return {
-          id,
-          type: "geo",
-          x,
-          y,
-          props: { w: width, h: height, geo: "rectangle" },
-        };
+        const shape = objectToTldrawShape(obj, assetIdMap.get(obj.id));
+        knownShapeIds.current.add(String(shape.id));
+        return shape;
       });
       if (shapes.length > 0) {
         editor.createShapes(shapes as never);
@@ -302,9 +353,7 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
       shapeIdToDslIdMap.current.set(String(shape.id), newDslId);
       await addObject({
         id: newDslId,
-        type: fields.content.kind === "text" ? "text"
-          : fields.content.kind === "image" ? "image"
-          : "shape",
+        type: objectTypeForContent(fields.content),
         title: fields.title,
         content: fields.content,
         position: {
@@ -315,17 +364,35 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
           rotation: shape.rotation,
         },
       });
+      const latestShape = editor.getShape(shape.id as never) as TLShape | undefined;
+      if (latestShape) {
+        const latestFields = shapeToDslFields(latestShape, editor);
+        await updateObject(newDslId, {
+          title: latestFields.title,
+          content: latestFields.content,
+          position: {
+            x: latestShape.x,
+            y: latestShape.y,
+            width: latestFields.width,
+            height: latestFields.height,
+            rotation: latestShape.rotation,
+          },
+        });
+      }
     } finally {
       pendingCreates.current.delete(newDslId);
       isApplyingExternalChange.current = false;
     }
-  }, [canvas, addObject]);
+  }, [canvas, addObject, updateObject]);
 
   // ─── tldraw → DSL: sync shape changes (create/move/resize/text edit) ───
   const syncShapeToDsl = useCallback((editor: Editor, shape: TLShape) => {
     if (isHydrating.current || isApplyingExternalChange.current) return;
     const dslId = getDslIdForShape(shape);
-    if (!dslId.startsWith("obj_")) return; // only sync DSL-owned shapes
+    if (!dslId.startsWith("obj_")) {
+      void handleNewShape(editor, shape);
+      return;
+    }
 
     const now = Date.now();
     if (now - lastSyncedRef.current < 300) return;
@@ -353,8 +420,12 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
     const imageChanged = fields.content.kind === "image"
       && (dslObj.content.kind !== "image"
         || (dslObj.content.kind === "image" && dslObj.content.url !== fields.content.url));
+    const shapeChanged = fields.content.kind === "shape"
+      && (dslObj.content.kind !== "shape"
+        || dslObj.content.shape_type !== fields.content.shape_type
+        || JSON.stringify(dslObj.content.props) !== JSON.stringify(fields.content.props));
 
-    if (posChanged || sizeChanged || textChanged || imageChanged) {
+    if (posChanged || sizeChanged || textChanged || imageChanged || shapeChanged) {
       updateObject(dslId, {
         position: {
           x: shape.x,
@@ -363,7 +434,7 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
           height: fields.height,
           rotation: shape.rotation,
         },
-        ...((textChanged || imageChanged) ? { content: fields.content, title: fields.title } : {}),
+        ...((textChanged || imageChanged || shapeChanged) ? { content: fields.content, title: fields.title } : {}),
       });
     }
   }, [canvas, updateObject, handleNewShape]);
@@ -471,74 +542,9 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
         }
         // Create shapes
         const shapes = newObjects.map((obj) => {
-          const { x, y, width, height } = obj.position;
-          const id = dslIdToShapeId(obj.id);
-          knownShapeIds.current.add(String(id));
-          if (obj.content.kind === "text") {
-            return {
-              id,
-              type: "text",
-              x,
-              y,
-              props: { richText: toRichText(obj.content.text.slice(0, 2000)) },
-            };
-          }
-          if (obj.content.kind === "rich_text") {
-            return {
-              id,
-              type: "text",
-              x,
-              y,
-              props: { richText: toRichText(richTextPreview(obj)) },
-            };
-          }
-          if (obj.content.kind === "image" || obj.content.kind === "diagram") {
-            const assetId = assetIdMap.get(obj.id);
-            // For diagrams, use the rendered SVG dimensions (preserves aspect ratio)
-            const renderedW = (obj as { _renderedW?: number })._renderedW;
-            const renderedH = (obj as { _renderedH?: number })._renderedH;
-            return {
-              id,
-              type: "image",
-              x,
-              y,
-              props: {
-                assetId,
-                w: renderedW && renderedH ? renderedW : width,
-                h: renderedW && renderedH ? renderedH : height,
-              },
-              meta: {},
-            };
-          }
-          if (obj.content.kind === "output") {
-            return {
-              id,
-              type: "text",
-              x,
-              y,
-              props: { richText: toRichText(`📋 ${obj.title}\n\n${obj.content.rendered_summary ?? ""}`.slice(0, 2000)) },
-            };
-          }
-          if (obj.content.kind === "shape") {
-            return {
-              id,
-              type: "geo",
-              x,
-              y,
-              props: {
-                w: width,
-                h: height,
-                geo: obj.content.shape_type === "ellipse" ? "ellipse" : "rectangle",
-              },
-            };
-          }
-          return {
-            id,
-            type: "geo",
-            x,
-            y,
-            props: { w: width, h: height, geo: "rectangle" },
-          };
+          const shape = objectToTldrawShape(obj, assetIdMap.get(obj.id));
+          knownShapeIds.current.add(String(shape.id));
+          return shape;
         });
         editor.createShapes(shapes as never);
       } finally {
