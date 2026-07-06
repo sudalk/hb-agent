@@ -227,12 +227,31 @@ function ImageRunProgress({
 
 type WorkspaceTab = "generate" | "edit" | "result" | "history";
 
-export function RightPanel({ workspaceMode = false }: { workspaceMode?: boolean }) {
+type ScreenshotReference = {
+  dataUrl: string;
+  bbox: { x: number; y: number; width: number; height: number };
+  capturedAt: string;
+};
+
+export function RightPanel({
+  workspaceMode = false,
+  screenshotReference,
+  screenshotCaptureMode = false,
+  onStartScreenshotCapture,
+  onClearScreenshotReference,
+}: {
+  workspaceMode?: boolean;
+  screenshotReference?: ScreenshotReference | null;
+  screenshotCaptureMode?: boolean;
+  onStartScreenshotCapture?: () => void;
+  onClearScreenshotReference?: () => void;
+}) {
   const canvas = useCanvasStore((s) => s.canvas);
   const agents = useCanvasStore((s) => s.agents);
   const selectedObjectIds = useCanvasStore((s) => s.selectedObjectIds);
   const addAnnotation = useCanvasStore((s) => s.addAnnotation);
   const createRun = useCanvasStore((s) => s.createRun);
+  const createScreenshotImageRun = useCanvasStore((s) => s.createScreenshotImageRun);
   const refreshRun = useCanvasStore((s) => s.refreshRun);
   const deleteRun = useCanvasStore((s) => s.deleteRun);
   const confirmInsertRun = useCanvasStore((s) => s.confirmInsertRun);
@@ -316,6 +335,21 @@ export function RightPanel({ workspaceMode = false }: { workspaceMode?: boolean 
     if (!text.trim() || !agentId) return;
     setRunning(true);
     try {
+      if (mode === "image" && screenshotReference) {
+        const run = await createScreenshotImageRun({
+          agentId,
+          prompt: text.trim(),
+          screenshotDataUrl: screenshotReference.dataUrl,
+          bbox: screenshotReference.bbox,
+        });
+        setActiveRunId(run.id);
+        if (run.status !== "failed") {
+          setText("");
+          onClearScreenshotReference?.();
+        }
+        if (workspaceMode) setWorkspaceTab("result");
+        return;
+      }
       const requestText = mode === "image" ? `图片任务：${text.trim()}` : text.trim();
       const target = selectedArr.length > 0
         ? { scope: "object" as const, ids: selectedArr }
@@ -633,9 +667,61 @@ export function RightPanel({ workspaceMode = false }: { workspaceMode?: boolean 
             ))}
           </div>
           <p className="text-[10px] text-muted-foreground">
-            {MODES.find((m) => m.id === mode)?.hint}
+            {mode === "image" && screenshotReference
+              ? "使用画布截图作为参考，不走 Planner，直接生成图片。"
+              : MODES.find((m) => m.id === mode)?.hint}
           </p>
         </section>
+        )}
+
+        {showGenerateTab && mode === "image" && (
+          <section className="space-y-2 rounded-lg border bg-blue-50/40 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-blue-900">参考截图</div>
+                <div className="text-[10px] text-blue-700/80">
+                  框选画布区域，配合下方提示词生成图片。
+                </div>
+              </div>
+              <Badge variant="secondary" className="text-[10px]">
+                {screenshotReference ? "已截图" : screenshotCaptureMode ? "框选中" : "可选"}
+              </Badge>
+            </div>
+
+            {screenshotReference && (
+              <div className="overflow-hidden rounded-md border bg-white">
+                <img
+                  src={screenshotReference.dataUrl}
+                  alt="画布参考截图"
+                  className="max-h-32 w-full object-contain"
+                />
+                <div className="border-t px-2 py-1 text-[10px] text-muted-foreground">
+                  {Math.round(screenshotReference.bbox.width)} x {Math.round(screenshotReference.bbox.height)}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button
+                size="sm"
+                variant={screenshotCaptureMode ? "secondary" : "outline"}
+                className="h-8 bg-white text-xs"
+                onClick={onStartScreenshotCapture}
+                disabled={running}
+              >
+                {screenshotReference ? "重新截图" : screenshotCaptureMode ? "正在框选" : "框选参考区域"}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs"
+                onClick={onClearScreenshotReference}
+                disabled={!screenshotReference && !screenshotCaptureMode}
+              >
+                清除截图
+              </Button>
+            </div>
+          </section>
         )}
 
         {/* ─── 3. Prompt input ─── */}
@@ -649,7 +735,9 @@ export function RightPanel({ workspaceMode = false }: { workspaceMode?: boolean 
               mode === "diagram"
                 ? "比如：电商下单流程图，含支付成功/失败分支"
                 : mode === "image"
-                  ? hasImage
+                  ? screenshotReference
+                    ? "比如：把这个草图变成水彩风格小镇海报"
+                    : hasImage
                     ? "比如：改成暖色调，加金色光晕"
                     : "比如：一只可爱的橘猫，水彩风格"
                 : "比如：写一段需求分析，包含用户故事和验收标准"
@@ -662,7 +750,11 @@ export function RightPanel({ workspaceMode = false }: { workspaceMode?: boolean 
             disabled={!text.trim() || !agentId || running}
             className="w-full text-xs"
           >
-            {running ? "提交中..." : `✨ 生成${mode === "diagram" ? "流程图" : mode === "image" ? "图片" : "文本"}`}
+            {running
+              ? screenshotReference ? "截图生图中..." : "提交中..."
+              : screenshotReference && mode === "image"
+                ? "根据截图生成图片"
+                : `✨ 生成${mode === "diagram" ? "流程图" : mode === "image" ? "图片" : "文本"}`}
           </Button>
         </section>
         )}

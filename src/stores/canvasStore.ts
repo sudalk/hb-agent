@@ -67,6 +67,12 @@ interface CanvasState {
 
   // Agent run
   createRun: (input: { agentId: string; annotationId?: string; mode?: "text" | "diagram" | "image" }) => Promise<AgentRun>;
+  createScreenshotImageRun: (input: {
+    agentId: string;
+    prompt: string;
+    screenshotDataUrl: string;
+    bbox?: { x: number; y: number; width: number; height: number };
+  }) => Promise<AgentRun>;
   confirmRun: (runId: string, overrides?: { task?: string; goal?: string; constraints?: string[]; expected_output?: string[] }) => Promise<void>;
   cancelRun: (runId: string) => Promise<void>;
   refreshRun: (runId: string) => Promise<AgentRun>;
@@ -275,6 +281,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       canvas: s.canvas ? { ...s.canvas, agent_runs: [run, ...s.canvas.agent_runs] } : s.canvas,
       activeRunId: run.id,
     }));
+    return run;
+  },
+
+  async createScreenshotImageRun(input) {
+    const canvas = get().canvas;
+    if (!canvas) throw new Error("No canvas loaded");
+    const run = await api.createScreenshotImageRun({
+      canvasId: canvas.id,
+      agentId: input.agentId,
+      prompt: input.prompt,
+      screenshotDataUrl: input.screenshotDataUrl,
+      bbox: input.bbox,
+    });
+    const freshCanvas = await api.getCanvas(canvas.id);
+    set({
+      canvas: freshCanvas,
+      activeRunId: run.id,
+    });
     return run;
   },
 

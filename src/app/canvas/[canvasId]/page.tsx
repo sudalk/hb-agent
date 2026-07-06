@@ -40,11 +40,18 @@ const CanvasBoard = dynamic(
 );
 
 type RightPanelMode = "collapsed" | "normal" | "workspace";
+type ScreenshotReference = {
+  dataUrl: string;
+  bbox: { x: number; y: number; width: number; height: number };
+  capturedAt: string;
+};
 
 export default function CanvasPage({ params }: { params: Promise<{ canvasId: string }> }) {
   const [canvasId, setCanvasId] = useState<string>("");
   const [ready, setReady] = useState(false);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("normal");
+  const [screenshotCaptureMode, setScreenshotCaptureMode] = useState(false);
+  const [screenshotReference, setScreenshotReference] = useState<ScreenshotReference | null>(null);
 
   useEffect(() => {
     params.then((p) => {
@@ -162,7 +169,16 @@ export default function CanvasPage({ params }: { params: Promise<{ canvasId: str
       {/* Main: canvas + right panel */}
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1">
-          <CanvasBoard canvasId={canvasId} />
+          <CanvasBoard
+            canvasId={canvasId}
+            screenshotCaptureMode={screenshotCaptureMode}
+            onScreenshotReferenceCaptured={(reference) => {
+              setScreenshotReference(reference);
+              setScreenshotCaptureMode(false);
+              setRightPanelMode((mode) => mode === "collapsed" ? "normal" : mode);
+            }}
+            onScreenshotCaptureCancel={() => setScreenshotCaptureMode(false)}
+          />
         </main>
 
         <aside
@@ -201,7 +217,19 @@ export default function CanvasPage({ params }: { params: Promise<{ canvasId: str
               <span className="[writing-mode:vertical-rl] text-[11px] text-muted-foreground">交互栏</span>
             </div>
           ) : (
-            <RightPanel workspaceMode={rightPanelMode === "workspace"} />
+            <RightPanel
+              workspaceMode={rightPanelMode === "workspace"}
+              screenshotReference={screenshotReference}
+              screenshotCaptureMode={screenshotCaptureMode}
+              onStartScreenshotCapture={() => {
+                setScreenshotCaptureMode(true);
+                setRightPanelMode((mode) => mode === "collapsed" ? "normal" : mode);
+              }}
+              onClearScreenshotReference={() => {
+                setScreenshotReference(null);
+                setScreenshotCaptureMode(false);
+              }}
+            />
           )}
         </aside>
       </div>

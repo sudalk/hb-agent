@@ -122,6 +122,15 @@ export const api = {
   async createAgentRun(input: { canvasId: string; agentId: string; selectionId: string; annotationId?: string; mode?: "text" | "diagram" | "image" }): Promise<AgentRun> {
     return request<AgentRun>("/api/agent-runs", { method: "POST", body: JSON.stringify(input) });
   },
+  async createScreenshotImageRun(input: {
+    canvasId: string;
+    agentId: string;
+    prompt: string;
+    screenshotDataUrl: string;
+    bbox?: { x: number; y: number; width: number; height: number };
+  }): Promise<AgentRun> {
+    return request<AgentRun>("/api/agent-runs/screenshot-image", { method: "POST", body: JSON.stringify(input) });
+  },
   async getAgentRun(runId: string): Promise<AgentRun> {
     return request<AgentRun>(`/api/agent-runs/${runId}`);
   },

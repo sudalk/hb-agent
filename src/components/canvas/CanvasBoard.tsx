@@ -12,7 +12,7 @@
 // being wiped out.
 
 import { Tldraw, type Editor, createShapeId, toRichText, type TLShape } from "tldraw";
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState, type PointerEvent } from "react";
 import "tldraw/tldraw.css";
 import { useCanvasStore } from "@/stores/canvasStore";
 import type { CanvasObject } from "@/lib/dsl/types";
@@ -114,6 +114,12 @@ function objectTypeForContent(content: CanvasObject["content"]): CanvasObject["t
   return "shape";
 }
 
+type ScreenshotReference = {
+  dataUrl: string;
+  bbox: { x: number; y: number; width: number; height: number };
+  capturedAt: string;
+};
+
 function objectToTldrawShape(obj: CanvasObject, assetId?: string) {
   const { x, y, width, height } = obj.position;
   const id = dslIdToShapeId(obj.id);
@@ -197,8 +203,19 @@ function objectToTldrawShape(obj: CanvasObject, assetId?: string) {
   };
 }
 
-export function CanvasBoard({ canvasId }: { canvasId: string }) {
+export function CanvasBoard({
+  canvasId,
+  screenshotCaptureMode = false,
+  onScreenshotReferenceCaptured,
+  onScreenshotCaptureCancel,
+}: {
+  canvasId: string;
+  screenshotCaptureMode?: boolean;
+  onScreenshotReferenceCaptured?: (reference: ScreenshotReference) => void;
+  onScreenshotCaptureCancel?: () => void;
+}) {
   const editorRef = useRef<Editor | null>(null);
+  const captureRootRef = useRef<HTMLDivElement | null>(null);
   const canvas = useCanvasStore((s) => s.canvas);
   const loadCanvas = useCanvasStore((s) => s.loadCanvas);
   const addObject = useCanvasStore((s) => s.addObject);
@@ -213,6 +230,10 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
   const knownShapeIds = useRef<Set<string>>(new Set()); // shape ids we've seen
   const lastSelectionRef = useRef<string>(""); // prevent re-renders when selection unchanged
   const pendingCreates = useRef<Set<string>>(new Set()); // dsl ids being created (dedupe)
+  const [captureStart, setCaptureStart] = useState<{ x: number; y: number } | null>(null);
+  const [captureRect, setCaptureRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const [captureError, setCaptureError] = useState("");
   // Map from tldraw-generated shape id → DSL id, for user-drawn shapes.
   // DSL-created shapes use shape:obj.id (extractable from the id itself),
   // but user-drawn shapes get a random tldraw id that we must link via this map.
@@ -234,6 +255,81 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
   useEffect(() => {
     loadCanvas(canvasId);
   }, [canvasId, loadCanvas]);
+
+  useEffect(() => {
+    if (screenshotCaptureMode) {
+      setCaptureError("");
+      setCaptureStart(null);
+      setCaptureRect(null);
+    }
+  }, [screenshotCaptureMode]);
+
+  const pointFromEvent = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const node = captureRootRef.current;
+    if (!node) return { x: 0, y: 0 };
+    const bounds = node.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(bounds.width, event.clientX - bounds.left)),
+      y: Math.max(0, Math.min(bounds.height, event.clientY - bounds.top)),
+    };
+  }, []);
+
+  const rectFromPoints = useCallback((a: { x: number; y: number }, b: { x: number; y: number }) => ({
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(a.x - b.x),
+    height: Math.abs(a.y - b.y),
+  }), []);
+
+  const captureRegion = useCallback(async (rect: { x: number; y: number; width: number; height: number }) => {
+    const node = captureRootRef.current;
+    if (!node || rect.width < 24 || rect.height < 24) {
+      setCaptureError("参考区域太小，重新框选一块更大的区域。");
+      return;
+    }
+    setCaptureBusy(true);
+    setCaptureError("");
+    try {
+      const html2canvas = (await import("html2canvas")).default;
+      const rendered = await html2canvas(node, {
+        backgroundColor: "#f8fafc",
+        useCORS: true,
+        scale: window.devicePixelRatio || 1,
+        logging: false,
+      });
+      const bounds = node.getBoundingClientRect();
+      const scaleX = rendered.width / bounds.width;
+      const scaleY = rendered.height / bounds.height;
+      const crop = document.createElement("canvas");
+      crop.width = Math.max(1, Math.round(rect.width * scaleX));
+      crop.height = Math.max(1, Math.round(rect.height * scaleY));
+      const ctx = crop.getContext("2d");
+      if (!ctx) throw new Error("Cannot prepare screenshot canvas");
+      ctx.drawImage(
+        rendered,
+        Math.round(rect.x * scaleX),
+        Math.round(rect.y * scaleY),
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height,
+      );
+      onScreenshotReferenceCaptured?.({
+        dataUrl: crop.toDataURL("image/png"),
+        bbox: rect,
+        capturedAt: new Date().toISOString(),
+      });
+      setCaptureStart(null);
+      setCaptureRect(null);
+    } catch (err) {
+      console.error("capture screenshot region failed", err);
+      setCaptureError(err instanceof Error ? err.message : "截图失败，请重新框选。");
+    } finally {
+      setCaptureBusy(false);
+    }
+  }, [onScreenshotReferenceCaptured]);
 
   // ─── One-time hydration on mount / canvas load ───
   const hydrate = useCallback(async (editor: Editor) => {
@@ -621,13 +717,72 @@ export function CanvasBoard({ canvasId }: { canvasId: string }) {
 
   return (
     <div className="relative h-full w-full">
-      <Tldraw
-        onMount={(editor) => {
-          editorRef.current = editor;
-          hydrate(editor);
-          setupListeners(editor);
-        }}
-      />
+      <div ref={captureRootRef} className="h-full w-full">
+        <Tldraw
+          onMount={(editor) => {
+            editorRef.current = editor;
+            hydrate(editor);
+            setupListeners(editor);
+          }}
+        />
+      </div>
+
+      {screenshotCaptureMode && (
+        <div
+          className="absolute inset-0 z-30 cursor-crosshair bg-blue-500/5"
+          onPointerDown={(event) => {
+            if (captureBusy) return;
+            const point = pointFromEvent(event);
+            setCaptureError("");
+            setCaptureStart(point);
+            setCaptureRect({ x: point.x, y: point.y, width: 0, height: 0 });
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (!captureStart || captureBusy) return;
+            setCaptureRect(rectFromPoints(captureStart, pointFromEvent(event)));
+          }}
+          onPointerUp={(event) => {
+            if (!captureStart || captureBusy) return;
+            const nextRect = rectFromPoints(captureStart, pointFromEvent(event));
+            setCaptureRect(nextRect);
+            void captureRegion(nextRect);
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+        >
+          <div className="absolute left-4 top-4 rounded-md border bg-background px-3 py-2 text-xs shadow-sm">
+            <div className="font-medium">拖出参考截图区域</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">截图后右侧会显示预览。</div>
+            {captureError && <div className="mt-1 text-[11px] text-red-600">{captureError}</div>}
+            <button
+              type="button"
+              className="mt-2 rounded border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={(event) => {
+                event.stopPropagation();
+                onScreenshotCaptureCancel?.();
+              }}
+            >
+              取消
+            </button>
+          </div>
+          {captureBusy && (
+            <div className="absolute inset-0 flex items-center justify-center bg-background/20 text-xs font-medium text-blue-900">
+              正在截取区域...
+            </div>
+          )}
+          {captureRect && (
+            <div
+              className="pointer-events-none absolute border-2 border-blue-500 bg-blue-400/10 shadow-[0_0_0_9999px_rgba(15,23,42,0.08)]"
+              style={{
+                left: captureRect.x,
+                top: captureRect.y,
+                width: captureRect.width,
+                height: captureRect.height,
+              }}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
