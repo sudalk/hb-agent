@@ -9,6 +9,7 @@ import { Bold, Heading2, Italic, List, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCanvasStore } from "@/stores/canvasStore";
 import type { CanvasObject } from "@/lib/dsl/types";
+import type { GenerateMode } from "@/lib/agents/runner";
 import { cn } from "@/lib/utils/cn";
 
 function escapeHtml(value: string): string {
@@ -72,7 +73,7 @@ export function RichTextObjectEditor({
   onAskAi,
 }: {
   object: CanvasObject;
-  onAskAi?: (mode: "text" | "diagram", prompt: string) => void;
+  onAskAi?: (mode: GenerateMode, prompt: string) => void;
 }) {
   const updateObject = useCanvasStore((s) => s.updateObject);
   const [saving, setSaving] = useState(false);
@@ -137,6 +138,18 @@ export function RichTextObjectEditor({
 
   if (!content || !editor) return null;
 
+  const currentText = () => editor.getText({ blockSeparator: "\n" }).trim();
+  const articleIllustrationPrompt = () => {
+    const source = selectedText || currentText();
+    return [
+      selectedText ? "为这段文章内容生成一张配图。" : "为这篇文章生成一张插图。",
+      "请先提炼文章的核心意象、情绪和场景，再生成适合作为文章配图的横版图片。",
+      "要求：画面有明确主体和空间层次；风格干净、有叙事感；不要出现正文段落；除非非常必要，不要在图片里放文字。",
+      "",
+      `文章内容：\n${source.slice(0, 2400)}`,
+    ].join("\n");
+  };
+
   const toolbarButton = (label: string, active: boolean, onClick: () => void, icon: ReactNode) => (
     <button
       type="button"
@@ -172,7 +185,7 @@ export function RichTextObjectEditor({
         {toolbarButton("列表", editor.isActive("bulletList"), () => editor.chain().focus().toggleBulletList().run(), <List className="h-3.5 w-3.5" />)}
       </div>
 
-      <div className="grid grid-cols-3 gap-1">
+      <div className="grid grid-cols-2 gap-1">
         <Button
           size="sm"
           variant="outline"
@@ -199,6 +212,15 @@ export function RichTextObjectEditor({
           onClick={() => onAskAi?.("diagram", `把这段文字转成流程图：\n\n${selectedText}`)}
         >
           转流程图
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          disabled={!currentText() || !onAskAi}
+          onClick={() => onAskAi?.("image", articleIllustrationPrompt())}
+        >
+          生成插图
         </Button>
       </div>
 

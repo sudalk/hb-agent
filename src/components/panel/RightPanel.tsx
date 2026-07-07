@@ -289,6 +289,15 @@ export function RightPanel({
   const selectedObjects = selectedArr
     .map((id) => canvas?.objects.find((o) => o.id === id))
     .filter(Boolean);
+  const selectedTextContent = selectedObjects
+    .map((obj) => {
+      if (!obj) return "";
+      if (obj.content.kind === "rich_text") return obj.content.plain_text || obj.content.markdown;
+      if (obj.content.kind === "text") return obj.content.text;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n\n");
   const hasImage = selectedArr.some((id) => {
     const obj = canvas?.objects.find((o) => o.id === id);
     return obj?.content.kind === "image";
@@ -359,6 +368,7 @@ export function RightPanel({
         text: requestText,
       });
       await createRun({ agentId, annotationId: ann.id, mode });
+      if (workspaceMode) setWorkspaceTab("result");
       setText("");
     } catch (e) {
       console.error("run failed", e);
@@ -411,6 +421,20 @@ export function RightPanel({
   const showEditTab = !workspaceMode || workspaceTab === "edit";
   const showResultTab = !workspaceMode || workspaceTab === "result";
   const showHistoryTab = !workspaceMode || workspaceTab === "history";
+
+  const focusGenerate = (nextMode: GenerateMode, prompt: string) => {
+    setMode(nextMode);
+    setText(prompt);
+    if (workspaceMode) setWorkspaceTab("generate");
+  };
+
+  const articleIllustrationPrompt = (source: string) => [
+    "为选中文章生成一张配图。",
+    "请先提炼文章的核心意象、情绪和场景，再生成适合作为文章配图的横版图片。",
+    "要求：画面有明确主体和空间层次；风格干净、有叙事感；不要出现正文段落；除非非常必要，不要在图片里放文字。",
+    "",
+    `文章内容：\n${source.slice(0, 2400)}`,
+  ].join("\n");
 
   useEffect(() => {
     if (!workspaceMode) return;
@@ -510,8 +534,7 @@ export function RightPanel({
                     variant="outline"
                     className="h-8 text-xs"
                     onClick={() => {
-                      setMode("text");
-                      setText("总结选中内容，保留关键结论和待办。");
+                      focusGenerate("text", "总结选中内容，保留关键结论和待办。");
                     }}
                   >
                     总结
@@ -521,8 +544,7 @@ export function RightPanel({
                     variant="outline"
                     className="h-8 text-xs"
                     onClick={() => {
-                      setMode("text");
-                      setText("改写选中内容，让结构更清晰、表达更自然。");
+                      focusGenerate("text", "改写选中内容，让结构更清晰、表达更自然。");
                     }}
                   >
                     改写
@@ -532,11 +554,21 @@ export function RightPanel({
                     variant="outline"
                     className="h-8 text-xs"
                     onClick={() => {
-                      setMode("diagram");
-                      setText("把选中内容整理成流程图，补齐关键分支。");
+                      focusGenerate("diagram", "把选中内容整理成流程图，补齐关键分支。");
                     }}
                   >
                     转流程图
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    disabled={!selectedTextContent}
+                    onClick={() => {
+                      focusGenerate("image", articleIllustrationPrompt(selectedTextContent));
+                    }}
+                  >
+                    生成插图
                   </Button>
                 </>
               )}
@@ -547,8 +579,7 @@ export function RightPanel({
                     variant="outline"
                     className="h-8 text-xs"
                     onClick={() => {
-                      setMode("diagram");
-                      setText("给选中的流程图补充异常分支，并保持原有主流程不变。");
+                      focusGenerate("diagram", "给选中的流程图补充异常分支，并保持原有主流程不变。");
                     }}
                   >
                     补异常
@@ -558,8 +589,7 @@ export function RightPanel({
                     variant="outline"
                     className="h-8 text-xs"
                     onClick={() => {
-                      setMode("diagram");
-                      setText("简化选中的流程图，减少冗余节点，让节点命名更短。");
+                      focusGenerate("diagram", "简化选中的流程图，减少冗余节点，让节点命名更短。");
                     }}
                   >
                     简化图
@@ -569,8 +599,7 @@ export function RightPanel({
                     variant="outline"
                     className="h-8 text-xs"
                     onClick={() => {
-                      setMode("text");
-                      setText("把选中的流程图转成一段清晰的流程说明。");
+                      focusGenerate("text", "把选中的流程图转成一段清晰的流程说明。");
                     }}
                   >
                     转说明
@@ -583,8 +612,7 @@ export function RightPanel({
                   variant="outline"
                   className="h-8 text-xs"
                   onClick={() => {
-                    setMode("image");
-                    setText("基于选中图片做局部精修，保持主体一致。");
+                    focusGenerate("image", "基于选中图片做局部精修，保持主体一致。");
                   }}
                 >
                   图片精修
@@ -598,8 +626,7 @@ export function RightPanel({
           <RichTextObjectEditor
             object={selectedRichTextObj}
             onAskAi={(nextMode, prompt) => {
-              setMode(nextMode);
-              setText(prompt);
+              focusGenerate(nextMode, prompt);
             }}
           />
         )}
@@ -618,6 +645,7 @@ export function RightPanel({
               setMode(nextMode);
               if (agentId) {
                 await createRun({ agentId, annotationId: ann.id, mode: nextMode });
+                if (workspaceMode) setWorkspaceTab("result");
               }
             }}
           />
