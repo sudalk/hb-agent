@@ -86,8 +86,6 @@ function shapeToDslFields(shape: TLShape, editor?: Editor): { title: string; con
         const asset = editor.getAsset(assetId as never) as { props?: Record<string, unknown> } | undefined;
         const assetProps = (asset?.props ?? {}) as Record<string, unknown>;
         url = String(assetProps.src ?? "");
-        if (typeof assetProps.w === "number") w = assetProps.w;
-        if (typeof assetProps.h === "number") h = assetProps.h;
       } catch { /* ignore */ }
     }
     return {
@@ -118,6 +116,13 @@ type ScreenshotReference = {
   dataUrl: string;
   bbox: { x: number; y: number; width: number; height: number };
   capturedAt: string;
+};
+
+type ObjectSyncPatch = {
+  title?: string;
+  content?: CanvasObject["content"];
+  position?: CanvasObject["position"];
+  style?: CanvasObject["style"];
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -259,7 +264,9 @@ export function CanvasBoard({
   // Flags to prevent sync loops
   const isHydrating = useRef(false);
   const isApplyingExternalChange = useRef(false);
-  const lastSyncedRef = useRef<number>(0);
+  const lastSyncedAtRef = useRef<Map<string, number>>(new Map());
+  const pendingSyncTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const pendingSyncPatches = useRef<Map<string, ObjectSyncPatch>>(new Map());
   const knownShapeIds = useRef<Set<string>>(new Set()); // shape ids we've seen
   const lastSelectionRef = useRef<string>(""); // prevent re-renders when selection unchanged
   const pendingCreates = useRef<Set<string>>(new Set()); // dsl ids being created (dedupe)
@@ -288,6 +295,21 @@ export function CanvasBoard({
   useEffect(() => {
     loadCanvas(canvasId);
   }, [canvasId, loadCanvas]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of pendingSyncTimers.current.values()) {
+        clearTimeout(timer);
+      }
+      for (const [dslId, patch] of pendingSyncPatches.current.entries()) {
+        void updateObject(dslId, patch).catch((err) => {
+          console.error("flush pending shape sync failed", err);
+        });
+      }
+      pendingSyncTimers.current.clear();
+      pendingSyncPatches.current.clear();
+    };
+  }, [updateObject]);
 
   useEffect(() => {
     if (screenshotCaptureMode) {
@@ -528,6 +550,42 @@ export function CanvasBoard({
     }
   }, [canvas, addObject, updateObject]);
 
+  const flushObjectSync = useCallback((dslId: string, patch: ObjectSyncPatch) => {
+    const timer = pendingSyncTimers.current.get(dslId);
+    if (timer) {
+      clearTimeout(timer);
+      pendingSyncTimers.current.delete(dslId);
+    }
+    pendingSyncPatches.current.delete(dslId);
+    lastSyncedAtRef.current.set(dslId, Date.now());
+    void updateObject(dslId, patch).catch((err) => {
+      console.error("sync shape to DSL failed", err);
+    });
+  }, [updateObject]);
+
+  const scheduleObjectSync = useCallback((dslId: string, patch: ObjectSyncPatch) => {
+    pendingSyncPatches.current.set(dslId, patch);
+
+    const now = Date.now();
+    const lastSyncedAt = lastSyncedAtRef.current.get(dslId) ?? 0;
+    const remainingMs = Math.max(0, 300 - (now - lastSyncedAt));
+
+    const run = () => {
+      const latestPatch = pendingSyncPatches.current.get(dslId);
+      if (!latestPatch) return;
+      flushObjectSync(dslId, latestPatch);
+    };
+
+    if (remainingMs === 0) {
+      run();
+      return;
+    }
+
+    if (!pendingSyncTimers.current.has(dslId)) {
+      pendingSyncTimers.current.set(dslId, setTimeout(run, remainingMs));
+    }
+  }, [flushObjectSync]);
+
   // ─── tldraw → DSL: sync shape changes (create/move/resize/text edit) ───
   const syncShapeToDsl = useCallback((editor: Editor, shape: TLShape) => {
     if (isHydrating.current || isApplyingExternalChange.current) return;
@@ -536,10 +594,6 @@ export function CanvasBoard({
       void handleNewShape(editor, shape);
       return;
     }
-
-    const now = Date.now();
-    if (now - lastSyncedRef.current < 300) return;
-    lastSyncedRef.current = now;
 
     const fields = shapeToDslFields(shape, editor);
 
@@ -569,7 +623,7 @@ export function CanvasBoard({
         || JSON.stringify(dslObj.content.props) !== JSON.stringify(fields.content.props));
 
     if (posChanged || sizeChanged || textChanged || imageChanged || shapeChanged) {
-      updateObject(dslId, {
+      scheduleObjectSync(dslId, {
         position: {
           x: shape.x,
           y: shape.y,
@@ -580,7 +634,7 @@ export function CanvasBoard({
         ...((textChanged || imageChanged || shapeChanged) ? { content: fields.content, title: fields.title } : {}),
       });
     }
-  }, [canvas, updateObject, handleNewShape]);
+  }, [canvas, handleNewShape, scheduleObjectSync]);
 
   // ─── tldraw → DSL: shape deleted by user ───
   const handleDeletedShape = useCallback((shape: TLShape) => {
@@ -588,6 +642,11 @@ export function CanvasBoard({
     const idStr = String(shape.id);
     knownShapeIds.current.delete(idStr);
     const dslId = getDslIdForShape(shape);
+    const timer = pendingSyncTimers.current.get(dslId);
+    if (timer) clearTimeout(timer);
+    pendingSyncTimers.current.delete(dslId);
+    pendingSyncPatches.current.delete(dslId);
+    lastSyncedAtRef.current.delete(dslId);
     shapeIdToDslIdMap.current.delete(idStr);
     if (!dslId.startsWith("obj_")) return;
     deleteObject(dslId);
