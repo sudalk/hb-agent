@@ -488,12 +488,67 @@ export function CanvasBoard({
     }
   }, [canvas]);
 
+  const flushObjectSync = useCallback((dslId: string, patch: ObjectSyncPatch) => {
+    const timer = pendingSyncTimers.current.get(dslId);
+    if (timer) {
+      clearTimeout(timer);
+      pendingSyncTimers.current.delete(dslId);
+    }
+    pendingSyncPatches.current.delete(dslId);
+    lastSyncedAtRef.current.set(dslId, Date.now());
+    void updateObject(dslId, patch).catch((err) => {
+      console.error("sync shape to DSL failed", err);
+    });
+  }, [updateObject]);
+
+  const scheduleObjectSync = useCallback((dslId: string, patch: ObjectSyncPatch) => {
+    pendingSyncPatches.current.set(dslId, patch);
+
+    const now = Date.now();
+    const lastSyncedAt = lastSyncedAtRef.current.get(dslId) ?? 0;
+    const remainingMs = Math.max(0, 300 - (now - lastSyncedAt));
+
+    const run = () => {
+      const latestPatch = pendingSyncPatches.current.get(dslId);
+      if (!latestPatch) return;
+      flushObjectSync(dslId, latestPatch);
+    };
+
+    if (remainingMs === 0) {
+      run();
+      return;
+    }
+
+    if (!pendingSyncTimers.current.has(dslId)) {
+      pendingSyncTimers.current.set(dslId, setTimeout(run, remainingMs));
+    }
+  }, [flushObjectSync]);
+
+  const scheduleFinalCreateSync = useCallback((editor: Editor, shapeId: TLShape["id"], dslId: string) => {
+    window.setTimeout(() => {
+      const latestShape = editor.getShape(shapeId as never) as TLShape | undefined;
+      if (!latestShape) return;
+      const latestFields = shapeToDslFields(latestShape, editor);
+      scheduleObjectSync(dslId, {
+        title: latestFields.title,
+        content: latestFields.content,
+        position: {
+          x: latestShape.x,
+          y: latestShape.y,
+          width: latestFields.width,
+          height: latestFields.height,
+          rotation: latestShape.rotation,
+        },
+      });
+    }, 500);
+  }, [scheduleObjectSync]);
+
   // ─── tldraw → DSL: new shape created by user → create DSL object ───
   // Strategy: let tldraw use its own generated shape id (do NOT rewrite it —
   // rewriting breaks the drag state machine). In afterCreate, create a DSL
   // object with a new obj_xxx id and record the mapping shape.id → dslId.
   const handleNewShape = useCallback(async (editor: Editor, shape: TLShape) => {
-    if (isHydrating.current || isApplyingExternalChange.current) return;
+    if (isHydrating.current) return;
 
     // Already linked to a DSL object? skip
     const existingDslId = shapeIdToDslIdMap.current.get(String(shape.id));
@@ -544,47 +599,12 @@ export function CanvasBoard({
           },
         });
       }
+      scheduleFinalCreateSync(editor, shape.id, newDslId);
     } finally {
       pendingCreates.current.delete(newDslId);
       isApplyingExternalChange.current = false;
     }
-  }, [canvas, addObject, updateObject]);
-
-  const flushObjectSync = useCallback((dslId: string, patch: ObjectSyncPatch) => {
-    const timer = pendingSyncTimers.current.get(dslId);
-    if (timer) {
-      clearTimeout(timer);
-      pendingSyncTimers.current.delete(dslId);
-    }
-    pendingSyncPatches.current.delete(dslId);
-    lastSyncedAtRef.current.set(dslId, Date.now());
-    void updateObject(dslId, patch).catch((err) => {
-      console.error("sync shape to DSL failed", err);
-    });
-  }, [updateObject]);
-
-  const scheduleObjectSync = useCallback((dslId: string, patch: ObjectSyncPatch) => {
-    pendingSyncPatches.current.set(dslId, patch);
-
-    const now = Date.now();
-    const lastSyncedAt = lastSyncedAtRef.current.get(dslId) ?? 0;
-    const remainingMs = Math.max(0, 300 - (now - lastSyncedAt));
-
-    const run = () => {
-      const latestPatch = pendingSyncPatches.current.get(dslId);
-      if (!latestPatch) return;
-      flushObjectSync(dslId, latestPatch);
-    };
-
-    if (remainingMs === 0) {
-      run();
-      return;
-    }
-
-    if (!pendingSyncTimers.current.has(dslId)) {
-      pendingSyncTimers.current.set(dslId, setTimeout(run, remainingMs));
-    }
-  }, [flushObjectSync]);
+  }, [addObject, updateObject, scheduleFinalCreateSync]);
 
   // ─── tldraw → DSL: sync shape changes (create/move/resize/text edit) ───
   const syncShapeToDsl = useCallback((editor: Editor, shape: TLShape) => {
