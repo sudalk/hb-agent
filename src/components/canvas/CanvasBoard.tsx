@@ -11,7 +11,7 @@
 // This means the user can freely edit on the canvas without their work
 // being wiped out.
 
-import { Tldraw, type Editor, createShapeId, toRichText, type TLShape } from "tldraw";
+import { Tldraw, type Editor, Box, createShapeId, toRichText, type TLShape } from "tldraw";
 import { useEffect, useRef, useCallback, useState, type PointerEvent } from "react";
 import "tldraw/tldraw.css";
 import { useCanvasStore } from "@/stores/canvasStore";
@@ -119,6 +119,39 @@ type ScreenshotReference = {
   bbox: { x: number; y: number; width: number; height: number };
   capturedAt: string;
 };
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+function rectsIntersect(a: Rect, b: Rect) {
+  return a.x < b.x + b.width
+    && a.x + a.width > b.x
+    && a.y < b.y + b.height
+    && a.y + a.height > b.y;
+}
+
+function boxToRect(box: {
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  width?: number;
+  height?: number;
+} | null | undefined): Rect | null {
+  if (!box || typeof box.x !== "number" || typeof box.y !== "number") return null;
+  const width = typeof box.w === "number" ? box.w : box.width;
+  const height = typeof box.h === "number" ? box.h : box.height;
+  if (typeof width !== "number" || typeof height !== "number") return null;
+  return { x: box.x, y: box.y, width, height };
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Cannot read exported image"));
+    reader.readAsDataURL(blob);
+  });
+}
 
 function objectToTldrawShape(obj: CanvasObject, assetId?: string) {
   const { x, y, width, height } = obj.position;
@@ -281,43 +314,57 @@ export function CanvasBoard({
     height: Math.abs(a.y - b.y),
   }), []);
 
-  const captureRegion = useCallback(async (rect: { x: number; y: number; width: number; height: number }) => {
+  const screenRectToPageRect = useCallback((rect: Rect): Rect | null => {
+    const editor = editorRef.current;
     const node = captureRootRef.current;
-    if (!node || rect.width < 24 || rect.height < 24) {
+    if (!editor || !node) return null;
+    const viewportPageRect = boxToRect(editor.getViewportPageBounds());
+    const bounds = node.getBoundingClientRect();
+    if (!viewportPageRect || bounds.width <= 0 || bounds.height <= 0) return null;
+    return {
+      x: viewportPageRect.x + (rect.x / bounds.width) * viewportPageRect.width,
+      y: viewportPageRect.y + (rect.y / bounds.height) * viewportPageRect.height,
+      width: (rect.width / bounds.width) * viewportPageRect.width,
+      height: (rect.height / bounds.height) * viewportPageRect.height,
+    };
+  }, []);
+
+  const captureRegion = useCallback(async (rect: Rect) => {
+    const editor = editorRef.current;
+    const node = captureRootRef.current;
+    if (!editor || !node || rect.width < 24 || rect.height < 24) {
       setCaptureError("参考区域太小，重新框选一块更大的区域。");
       return;
     }
     setCaptureBusy(true);
     setCaptureError("");
     try {
-      const html2canvas = (await import("html2canvas")).default;
-      const rendered = await html2canvas(node, {
-        backgroundColor: "#f8fafc",
-        useCORS: true,
-        scale: window.devicePixelRatio || 1,
-        logging: false,
-      });
-      const bounds = node.getBoundingClientRect();
-      const scaleX = rendered.width / bounds.width;
-      const scaleY = rendered.height / bounds.height;
-      const crop = document.createElement("canvas");
-      crop.width = Math.max(1, Math.round(rect.width * scaleX));
-      crop.height = Math.max(1, Math.round(rect.height * scaleY));
-      const ctx = crop.getContext("2d");
-      if (!ctx) throw new Error("Cannot prepare screenshot canvas");
-      ctx.drawImage(
-        rendered,
-        Math.round(rect.x * scaleX),
-        Math.round(rect.y * scaleY),
-        crop.width,
-        crop.height,
-        0,
-        0,
-        crop.width,
-        crop.height,
-      );
+      const pageRect = screenRectToPageRect(rect);
+      if (!pageRect) throw new Error("无法定位画布区域，请重新框选。");
+
+      const shapeIds = editor.getCurrentPageShapesSorted()
+        .filter((shape) => {
+          const bounds = boxToRect(editor.getShapePageBounds(shape.id as never));
+          return bounds ? rectsIntersect(pageRect, bounds) : false;
+        })
+        .map((shape) => shape.id);
+
+      if (shapeIds.length === 0) {
+        setCaptureError("参考区域内没有可截图的图形，重新框选包含图形的区域。");
+        return;
+      }
+
+      await editor.fonts.loadRequiredFontsForCurrentPage(editor.options.maxFontsToLoadBeforeRender);
+      const { blob } = await editor.toImage(shapeIds as never, {
+        format: "png",
+        background: true,
+        bounds: new Box(pageRect.x, pageRect.y, pageRect.width, pageRect.height),
+        padding: 0,
+        scale: Math.max(1, Math.min(window.devicePixelRatio || 1, 2)),
+      } as never);
+
       onScreenshotReferenceCaptured?.({
-        dataUrl: crop.toDataURL("image/png"),
+        dataUrl: await blobToDataUrl(blob),
         bbox: rect,
         capturedAt: new Date().toISOString(),
       });
@@ -329,7 +376,7 @@ export function CanvasBoard({
     } finally {
       setCaptureBusy(false);
     }
-  }, [onScreenshotReferenceCaptured]);
+  }, [onScreenshotReferenceCaptured, screenRectToPageRect]);
 
   // ─── One-time hydration on mount / canvas load ───
   const hydrate = useCallback(async (editor: Editor) => {
