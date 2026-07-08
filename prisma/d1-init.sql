@@ -7,6 +7,28 @@ CREATE TABLE "User" (
 );
 
 -- CreateTable
+CREATE TABLE "EmailVerification" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "email" TEXT NOT NULL,
+    "codeHash" TEXT NOT NULL,
+    "purpose" TEXT NOT NULL DEFAULT 'login',
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "expiresAt" DATETIME NOT NULL,
+    "consumedAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE "EmailAllowlist" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "email" TEXT NOT NULL,
+    "note" TEXT,
+    "enabled" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
 CREATE TABLE "Canvas" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "title" TEXT NOT NULL,
@@ -156,6 +178,19 @@ CREATE TABLE "Output" (
 CREATE UNIQUE INDEX "User_name_key" ON "User"("name");
 
 -- CreateIndex
+CREATE INDEX "EmailVerification_email_purpose_idx" ON "EmailVerification"("email", "purpose");
+
+-- CreateIndex
+CREATE INDEX "EmailVerification_expiresAt_idx" ON "EmailVerification"("expiresAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "EmailAllowlist_email_key" ON "EmailAllowlist"("email");
+
+-- SeedData
+INSERT OR IGNORE INTO "EmailAllowlist" ("id", "email", "note", "enabled")
+VALUES ('admin_likuai2026_proton_me', 'likuai2026@proton.me', '管理员账号', true);
+
+-- CreateIndex
 CREATE INDEX "Canvas_ownerId_idx" ON "Canvas"("ownerId");
 
 -- CreateIndex
@@ -217,4 +252,3 @@ CREATE INDEX "Output_status_idx" ON "Output"("status");
 
 -- CreateIndex
 CREATE INDEX "Output_type_idx" ON "Output"("type");
-

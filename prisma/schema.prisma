@@ -17,7 +17,7 @@ datasource db {
 }
 
 // ────────────────────────────────────────────────────────────────
-// User — tenant (fake login, password always 123456)
+// User — tenant (email auth, name stores the normalized email)
 // ────────────────────────────────────────────────────────────────
 
 model User {
@@ -26,6 +26,29 @@ model User {
   avatar    String?
   createdAt DateTime @default(now())
   canvases  Canvas[]
+}
+
+model EmailVerification {
+  id         String    @id @default(cuid())
+  email      String
+  codeHash   String
+  purpose    String    @default("login")
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, purpose])
+  @@index([expiresAt])
+}
+
+model EmailAllowlist {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  note      String?
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // ────────────────────────────────────────────────────────────────

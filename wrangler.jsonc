@@ -38,7 +38,8 @@
   ],
   "vars": {
     "APP_BASE_URL": "https://hb.myelephantgo.xyz",
-    "CF_ACCESS_TRUST_EMAIL_HEADER": "true"
+    "CF_ACCESS_TRUST_EMAIL_HEADER": "true",
+    "AUTH_EMAIL_ALLOWLIST": "likuai2026@proton.me"
   },
   "observability": {
     "enabled": true,

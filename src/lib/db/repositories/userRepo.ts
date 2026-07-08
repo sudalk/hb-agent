@@ -1,9 +1,7 @@
-// User repository — fake login (password always 123456).
-// The "tenant" is just the username; we create the user on first login.
+// User repository. For the email auth flow, User.name stores normalized email.
 
+import { isEmailAllowed, normalizeEmail } from "@/lib/auth/email";
 import { getCloudflareEnv } from "@/lib/cloudflare/env";
-
-const FAKE_PASSWORD = "123456";
 
 export interface SessionUser {
   id: string;
@@ -61,20 +59,26 @@ async function loginOrRegisterD1User(name: string): Promise<SessionUser | null> 
   return { id, name: normalized, avatar: null };
 }
 
-/** Validate login. If user doesn't exist, create them (auto-register). */
+/** Legacy password login is intentionally disabled after email auth rollout. */
 export async function loginOrRegister(name: string, password: string): Promise<SessionUser | null> {
-  if (password !== FAKE_PASSWORD) return null;
-  if (!name.trim()) return null;
+  void name;
+  void password;
+  return null;
+}
+
+export async function loginOrRegisterEmail(email: string): Promise<SessionUser | null> {
+  const normalized = normalizeEmail(email);
+  if (!normalized || !(await isEmailAllowed(normalized))) return null;
 
   if (getCloudflareEnv()?.DB) {
-    return loginOrRegisterD1User(name);
+    return loginOrRegisterD1User(normalized);
   }
 
   const prisma = await getPrisma();
   const user = await prisma.user.upsert({
-    where: { name: name.trim() },
+    where: { name: normalized },
     update: {},
-    create: { name: name.trim() },
+    create: { name: normalized },
   });
 
   return { id: user.id, name: user.name, avatar: user.avatar };
@@ -103,19 +107,5 @@ export async function getUserByName(name: string): Promise<SessionUser | null> {
 }
 
 export async function loginOrRegisterAccessUser(email: string): Promise<SessionUser | null> {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return null;
-
-  if (getCloudflareEnv()?.DB) {
-    return loginOrRegisterD1User(normalized);
-  }
-
-  const prisma = await getPrisma();
-  const user = await prisma.user.upsert({
-    where: { name: normalized },
-    update: {},
-    create: { name: normalized },
-  });
-
-  return { id: user.id, name: user.name, avatar: user.avatar };
+  return loginOrRegisterEmail(email);
 }
