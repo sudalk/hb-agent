@@ -32,6 +32,8 @@ export const conflict = (message: string, details?: unknown) =>
   new ApiError("conflict", message, 409, details);
 export const internal = (message: string, details?: unknown) =>
   new ApiError("internal", message, 500, details);
+export const serviceUnavailable = (message: string, details?: unknown) =>
+  new ApiError("service_unavailable", message, 503, details);
 
 export function ok<T>(data: T, status: number = 200) {
   return NextResponse.json({ ok: true, data } satisfies ApiResponse<T>, { status });

@@ -20,6 +20,7 @@ import {
 import { serializeAgentProfile, parseAgentProfile } from "@/lib/dsl/serializer";
 import type { AgentProfile } from "@/lib/dsl/types";
 import { BUILT_IN_AGENTS } from "@/lib/agents/profiles";
+import { withConfiguredModel } from "@/lib/db/repositories/appSettingRepo";
 
 type PrismaClient = typeof import("@/lib/db/client")["prisma"];
 
@@ -347,35 +348,37 @@ export async function upsertAgentProfile(agent: AgentProfile): Promise<AgentProf
 
 export async function listAgentProfiles(): Promise<AgentProfile[]> {
   if (getCloudflareEnv()?.DB) {
-    return BUILT_IN_AGENTS;
+    return Promise.all(BUILT_IN_AGENTS.map(withConfiguredModel));
   }
 
   await ensureAgentProfilesSeeded();
   const prisma = await getPrisma();
   const rows = await prisma.agentProfile.findMany({ orderBy: { role: "asc" } });
-  return rows.map(parseAgentProfile);
+  return Promise.all(rows.map((row) => withConfiguredModel(parseAgentProfile(row))));
 }
 
 export async function getAgentProfile(id: string): Promise<AgentProfile | null> {
   if (getCloudflareEnv()?.DB) {
-    return BUILT_IN_AGENTS.find((agent) => agent.id === id) ?? null;
+    const agent = BUILT_IN_AGENTS.find((item) => item.id === id);
+    return agent ? withConfiguredModel(agent) : null;
   }
 
   await ensureAgentProfilesSeeded();
   const prisma = await getPrisma();
   const row = await prisma.agentProfile.findUnique({ where: { id } });
-  return row ? parseAgentProfile(row) : null;
+  return row ? withConfiguredModel(parseAgentProfile(row)) : null;
 }
 
 export async function getAgentProfileByRole(role: string): Promise<AgentProfile | null> {
   if (getCloudflareEnv()?.DB) {
-    return BUILT_IN_AGENTS.find((agent) => agent.role === role) ?? null;
+    const agent = BUILT_IN_AGENTS.find((item) => item.role === role);
+    return agent ? withConfiguredModel(agent) : null;
   }
 
   await ensureAgentProfilesSeeded();
   const prisma = await getPrisma();
   const row = await prisma.agentProfile.findUnique({ where: { role } });
-  return row ? parseAgentProfile(row) : null;
+  return row ? withConfiguredModel(parseAgentProfile(row)) : null;
 }
 
 let agentProfilesSeeded = false;

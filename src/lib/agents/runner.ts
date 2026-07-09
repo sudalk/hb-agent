@@ -32,6 +32,7 @@ import type {
 import { getOutputSchema } from "@/lib/agents/schemas";
 import type { Annotation } from "@/lib/dsl/types";
 import { getBuiltInAgentByRole } from "@/lib/agents/profiles";
+import { withConfiguredModel } from "@/lib/db/repositories/appSettingRepo";
 
 // ────────────────────────────────────────────────────────────────
 // Execute
@@ -152,7 +153,7 @@ export async function executeAgentRun(params: ExecuteParams): Promise<Output> {
 
     // Step 2: Planner — 生成执行计划
     await log(runId, progress, "🧭 Planner 分析需求", "running");
-    const planner = getBuiltInAgentByRole("planner") ?? agent;
+    const planner = await withConfiguredModel(getBuiltInAgentByRole("planner") ?? agent);
     const planStep: RunStep = {
       id: genRunStepId(),
       role: "planner",
@@ -247,7 +248,7 @@ export async function executeReplan(params: {
 
     // Planner with feedback
     await log(runId, progress, "🧭 Planner 重新规划", "running");
-    const planner = getBuiltInAgentByRole("planner") ?? agent;
+    const planner = await withConfiguredModel(getBuiltInAgentByRole("planner") ?? agent);
     const planStep: RunStep = {
       id: genRunStepId(),
       role: "planner",
@@ -336,7 +337,7 @@ export async function executeRegenerate(params: {
 
     // Generator with feedback
     await log(runId, progress, "⚡ Generator 重新生成", "running");
-    const generator = getBuiltInAgentByRole("generator") ?? agent;
+    const generator = await withConfiguredModel(getBuiltInAgentByRole("generator") ?? agent);
     const genStep: RunStep = {
       id: genRunStepId(),
       role: "generator",
@@ -451,7 +452,7 @@ export async function executeRegenerate(params: {
 
     // Reviewer
     await log(runId, progress, "🔍 Reviewer 审查", "running");
-    const reviewer = getBuiltInAgentByRole("reviewer") ?? agent;
+    const reviewer = await withConfiguredModel(getBuiltInAgentByRole("reviewer") ?? agent);
     const revStep: RunStep = {
       id: genRunStepId(),
       role: "reviewer",
@@ -560,7 +561,7 @@ export async function executeGeneratorAndReviewer(params: {
 
     // Step 4: Generator — 按计划生成
     await log(runId, progress, "⚡ Generator 生成内容", "running");
-    const generator = getBuiltInAgentByRole("generator") ?? agent;
+    const generator = await withConfiguredModel(getBuiltInAgentByRole("generator") ?? agent);
     const genStep: RunStep = {
       id: genRunStepId(),
       role: "generator",
@@ -670,7 +671,7 @@ export async function executeGeneratorAndReviewer(params: {
 
     // Step 6: Reviewer — 审查产物
     await log(runId, progress, "🔍 Reviewer 审查", "running");
-    const reviewer = getBuiltInAgentByRole("reviewer") ?? agent;
+    const reviewer = await withConfiguredModel(getBuiltInAgentByRole("reviewer") ?? agent);
     const revStep: RunStep = {
       id: genRunStepId(),
       role: "reviewer",

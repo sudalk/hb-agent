@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Loader2, LogOut, Plus, RefreshCw, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Cpu, Loader2, LogOut, Plus, RefreshCw, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,51 @@ interface EditableEntry extends AllowlistEntry {
   deleting?: boolean;
 }
 
+type ModelSettingKey =
+  | "default_chat_model"
+  | "default_image_model"
+  | "planner_model"
+  | "generator_model"
+  | "reviewer_model"
+  | "vision_model";
+
+interface ModelSettingRow {
+  key: ModelSettingKey;
+  value: string;
+  updatedAt: string;
+}
+
+interface EditableModelSetting extends ModelSettingRow {
+  draftValue: string;
+}
+
+const MODEL_SETTING_LABELS: Record<ModelSettingKey, { label: string; description: string }> = {
+  default_chat_model: {
+    label: "默认聊天模型",
+    description: "没有指定 Agent 模型时使用",
+  },
+  default_image_model: {
+    label: "图片模型",
+    description: "文生图、图生图默认使用",
+  },
+  planner_model: {
+    label: "Planner 模型",
+    description: "分析需求、拆解计划",
+  },
+  generator_model: {
+    label: "Generator 模型",
+    description: "生成文本、流程图、图片 prompt",
+  },
+  reviewer_model: {
+    label: "Reviewer 模型",
+    description: "检查生成结果质量",
+  },
+  vision_model: {
+    label: "Vision 模型",
+    description: "图片批注理解和编辑 prompt",
+  },
+};
+
 function toEditable(entry: AllowlistEntry): EditableEntry {
   return {
     ...entry,
@@ -37,6 +82,10 @@ function toEditable(entry: AllowlistEntry): EditableEntry {
     draftNote: entry.note ?? "",
     draftEnabled: entry.enabled,
   };
+}
+
+function toEditableModel(setting: ModelSettingRow): EditableModelSetting {
+  return { ...setting, draftValue: setting.value };
 }
 
 function formatTime(value: string): string {
@@ -54,9 +103,12 @@ export default function AdminAllowlistPage() {
   const [entries, setEntries] = useState<EditableEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [modelRefreshing, setModelRefreshing] = useState(false);
+  const [modelSaving, setModelSaving] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [newNote, setNewNote] = useState("");
+  const [modelSettings, setModelSettings] = useState<EditableModelSetting[]>([]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -86,6 +138,30 @@ export default function AdminAllowlistPage() {
     }
   };
 
+  const loadModelSettings = async (quiet = false) => {
+    if (quiet) setModelRefreshing(true);
+    setError("");
+    try {
+      const resp = await fetch("/api/admin/model-settings");
+      const result = await resp.json();
+      if (resp.status === 401) {
+        router.push("/login");
+        return;
+      }
+      if (resp.status === 403) {
+        router.push("/dashboard");
+        return;
+      }
+      if (!result.ok) {
+        setError(result?.error?.message ?? "模型配置加载失败");
+        return;
+      }
+      setModelSettings(result.data.settings.map(toEditableModel));
+    } finally {
+      setModelRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     (async () => {
       try {
@@ -100,7 +176,7 @@ export default function AdminAllowlistPage() {
           return;
         }
         setUser(result.data);
-        await loadEntries();
+        await Promise.all([loadModelSettings(), loadEntries()]);
       } finally {
         setLoading(false);
       }
@@ -134,6 +210,35 @@ export default function AdminAllowlistPage() {
 
   const patchEntry = (id: string, patch: Partial<EditableEntry>) => {
     setEntries((prev) => prev.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
+  };
+
+  const patchModelSetting = (key: ModelSettingKey, draftValue: string) => {
+    setModelSettings((prev) => prev.map((setting) => (setting.key === key ? { ...setting, draftValue } : setting)));
+  };
+
+  const handleSaveModels = async () => {
+    setModelSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const payload = Object.fromEntries(
+        modelSettings.map((setting) => [setting.key, setting.draftValue.trim()]),
+      );
+      const resp = await fetch("/api/admin/model-settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await resp.json();
+      if (!result.ok) {
+        setError(result?.error?.message ?? "模型配置保存失败");
+        return;
+      }
+      await loadModelSettings(true);
+      setMessage("已保存模型配置，新任务会使用新的模型");
+    } finally {
+      setModelSaving(false);
+    }
   };
 
   const handleSave = async (entry: EditableEntry) => {
@@ -213,8 +318,8 @@ export default function AdminAllowlistPage() {
               <ShieldCheck className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-sm font-semibold tracking-normal">白名单管理</h1>
-              <p className="text-xs text-slate-500">仅管理员可配置邮箱登录权限</p>
+              <h1 className="text-sm font-semibold tracking-normal">系统管理</h1>
+              <p className="text-xs text-slate-500">配置模型和邮箱登录权限</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -231,7 +336,58 @@ export default function AdminAllowlistPage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-7">
-        <section className="grid gap-4 border-b border-slate-200 pb-6 lg:grid-cols-[1fr_560px] lg:items-end">
+        <section className="border-b border-slate-200 pb-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <Cpu className="h-3.5 w-3.5" />
+                <span>当前默认聊天模型 {modelSettings.find((setting) => setting.key === "default_chat_model")?.value ?? "加载中"}</span>
+              </div>
+              <h2 className="mt-3 text-xl font-semibold tracking-normal text-slate-950">模型配置</h2>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => loadModelSettings(true)}
+                disabled={modelRefreshing || modelSaving}
+                className="border-slate-200 bg-slate-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${modelRefreshing ? "animate-spin" : ""}`} />
+                刷新
+              </Button>
+              <Button
+                onClick={handleSaveModels}
+                disabled={modelSaving || modelSettings.some((setting) => !setting.draftValue.trim())}
+                className="bg-slate-950 text-slate-50 hover:bg-slate-800"
+              >
+                {modelSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                保存模型
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-5 grid gap-3 lg:grid-cols-3">
+            {modelSettings.map((setting) => {
+              const meta = MODEL_SETTING_LABELS[setting.key];
+              return (
+                <label
+                  key={setting.key}
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-4"
+                >
+                  <span className="text-sm font-medium text-slate-900">{meta.label}</span>
+                  <span className="mt-1 block text-xs leading-5 text-slate-500">{meta.description}</span>
+                  <Input
+                    value={setting.draftValue}
+                    onChange={(e) => patchModelSetting(setting.key, e.target.value)}
+                    className="mt-3 h-9 border-slate-200 bg-slate-100 font-mono text-xs shadow-none focus-visible:ring-slate-400"
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="mt-7 grid gap-4 border-b border-slate-200 pb-6 lg:grid-cols-[1fr_560px] lg:items-end">
           <div>
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <span>总计 {entries.length}</span>

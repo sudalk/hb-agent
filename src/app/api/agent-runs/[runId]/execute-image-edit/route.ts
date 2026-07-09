@@ -23,6 +23,7 @@ import { createOutput } from "@/lib/dsl/factory";
 import { createOutputRecord } from "@/lib/db/repositories/outputRepo";
 import { nowIso } from "@/lib/utils/cn";
 import { handler, notFound, badRequest } from "@/lib/api/response";
+import { getVisionModelSetting } from "@/lib/db/repositories/appSettingRepo";
 
 const inputSchema = z.object({
   imageUrl: z.string(),
@@ -109,7 +110,7 @@ async function runImageEdit(
   ];
 
   const editPrompt = await llmGenerateText({
-    model: "gpt-5.4",
+    model: await getVisionModelSetting(),
     system: visionSystem,
     messages: visionMessages,
     temperature: 0.3,

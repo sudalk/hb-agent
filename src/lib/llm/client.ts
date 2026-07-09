@@ -22,6 +22,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { generateObject, generateText, type CoreMessage } from "ai";
 import { z } from "zod";
 import { getCloudflareEnv } from "@/lib/cloudflare/env";
+import { getDefaultChatModelSetting, getDefaultImageModelSetting } from "@/lib/db/repositories/appSettingRepo";
 
 // ────────────────────────────────────────────────────────────────
 // Config
@@ -200,12 +201,22 @@ export function getRelayBaseUrl(): string {
   return RELAY_BASE_URL;
 }
 
+async function getConfiguredChatModel(): Promise<string> {
+  return getDefaultChatModelSetting().catch(() => DEFAULT_CHAT_MODEL);
+}
+
+async function getConfiguredImageModel(): Promise<string> {
+  return getDefaultImageModelSetting().catch(() => DEFAULT_IMAGE_MODEL);
+}
+
 // ────────────────────────────────────────────────────────────────
 // Provider (for AI SDK)
 // ────────────────────────────────────────────────────────────────
 
 function resolveChatProvider() {
-  const apiKey = getChatApiKey();
+  // Pick from the chat key pool (round-robin) so concurrent requests spread
+  // across keys. Falls back to the single key if the pool isn't configured.
+  const apiKey = nextChatKey() || getChatApiKey();
   if (!apiKey) throw new Error("Chat API key not configured (set OPENAI_CHAT_API_KEY)");
   return createOpenAI({
     baseURL: RELAY_BASE_URL,
@@ -240,7 +251,7 @@ export async function llmGenerateObject<T>(
     return { object: stubObject(params.schema), raw: "[stub mode: no chat key]" };
   }
 
-  const model = resolveChatModel(params.model ?? DEFAULT_CHAT_MODEL);
+  const model = resolveChatModel(params.model ?? (await getConfiguredChatModel()));
   const schema = params.schema;
 
     // Try generateObject with mode: "json" first — relay APIs (like inroi.shop)
@@ -371,7 +382,7 @@ export async function llmGenerateText(params: GenerateTextParams): Promise<strin
     return llmGenerateTextRaw(params);
   }
   const result = await generateText({
-    model: resolveChatModel(params.model ?? DEFAULT_CHAT_MODEL),
+    model: resolveChatModel(params.model ?? (await getConfiguredChatModel())),
     system: params.system,
     messages: params.messages,
     temperature: params.temperature ?? 0.7,
@@ -382,11 +393,10 @@ export async function llmGenerateText(params: GenerateTextParams): Promise<strin
 
 /** Raw fetch version that handles SSE error streams from the relay. */
 async function llmGenerateTextRaw(params: GenerateTextParams): Promise<string> {
-  const apiKey = getChatApiKey();
-  if (!apiKey) throw new Error("Chat API key not configured");
+  const model = params.model ?? (await getConfiguredChatModel());
 
   // Convert AI SDK message format to OpenAI API format
-  const messages = [
+  const buildMessages = () => [
     ...(params.system ? [{ role: "system", content: params.system }] : []),
     ...params.messages.map((m) => {
       if (typeof m.content === "string") {
@@ -405,40 +415,42 @@ async function llmGenerateTextRaw(params: GenerateTextParams): Promise<string> {
     }),
   ];
 
-  const res = await fetch(`${RELAY_BASE_URL}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: params.model ?? DEFAULT_CHAT_MODEL,
-      messages,
-      temperature: params.temperature ?? 0.7,
-    }),
-    signal: getTimeoutSignal(),
-  });
+  return withKeyRotation(nextChatKey, async (apiKey) => {
+    const res = await fetch(`${RELAY_BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: buildMessages(),
+        temperature: params.temperature ?? 0.7,
+      }),
+      signal: getTimeoutSignal(),
+    });
 
-  // If response is SSE (text/event-stream), parse the error
-  const contentType = res.headers.get("content-type") ?? "";
-  if (!res.ok || contentType.includes("text/event-stream")) {
-    const text = await res.text().catch(() => "");
-    // Try to extract error from SSE stream
-    const errMatch = text.match(/data:\s*(.+)/);
-    if (errMatch) {
-      throw new Error(`Vision API error: ${errMatch[1].slice(0, 200)}`);
+    // If response is SSE (text/event-stream), parse the error
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!res.ok || contentType.includes("text/event-stream")) {
+      const text = await res.text().catch(() => "");
+      // Try to extract error from SSE stream
+      const errMatch = text.match(/data:\s*(.+)/);
+      if (errMatch) {
+        throw new Error(`Vision API error: ${errMatch[1].slice(0, 200)}`);
+      }
+      throw new Error(`Vision API HTTP ${res.status}: ${text.slice(0, 200)}`);
     }
-    throw new Error(`Vision API HTTP ${res.status}: ${text.slice(0, 200)}`);
-  }
 
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    error?: { message: string };
-  };
-  if (json.error) throw new Error(`Vision API error: ${json.error.message}`);
-  const content = json.choices?.[0]?.message?.content;
-  if (!content) throw new Error("Vision API returned no content");
-  return content;
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      error?: { message: string };
+    };
+    if (json.error) throw new Error(`Vision API error: ${json.error.message}`);
+    const content = json.choices?.[0]?.message?.content;
+    if (!content) throw new Error("Vision API returned no content");
+    return content;
+  }, "chat");
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -471,7 +483,7 @@ export async function llmGenerateImage(
   }
 
   const body = {
-    model: params.model ?? DEFAULT_IMAGE_MODEL,
+    model: params.model ?? (await getConfiguredImageModel()),
     prompt: params.prompt,
     n: params.n ?? 1,
     size: params.size ?? "1024x1024",
@@ -560,9 +572,11 @@ export async function llmEditImage(
     }];
   }
 
+  const model = params.model ?? (await getConfiguredImageModel());
+
   const buildBody = (apiKey: string) => {
     const formData = new FormData();
-    formData.append("model", params.model ?? DEFAULT_IMAGE_MODEL);
+    formData.append("model", model);
     formData.append("prompt", params.prompt);
     formData.append("n", String(params.n ?? 1));
     formData.append("size", params.size ?? "1024x1024");

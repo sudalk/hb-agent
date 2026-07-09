@@ -12,9 +12,10 @@
 // being wiped out.
 
 import { Tldraw, type Editor, Box, createShapeId, toRichText, type TLShape } from "tldraw";
-import { useEffect, useRef, useCallback, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useCallback, useMemo, useState, type PointerEvent } from "react";
 import "tldraw/tldraw.css";
 import { useCanvasStore } from "@/stores/canvasStore";
+import { api } from "@/lib/api/client";
 import type { CanvasObject } from "@/lib/dsl/types";
 import type { ShapeType } from "@/lib/dsl/constants";
 import { makeId } from "@/lib/utils/cn";
@@ -126,6 +127,10 @@ type ObjectSyncPatch = {
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
+type CanvasAssetStore = {
+  upload: (_asset: unknown, file: File) => Promise<{ src: string }>;
+  resolve: (asset: { props: { src?: string | null } }) => Promise<string | null>;
+};
 
 function rectsIntersect(a: Rect, b: Rect) {
   return a.x < b.x + b.width
@@ -274,6 +279,16 @@ export function CanvasBoard({
   const [captureRect, setCaptureRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureError, setCaptureError] = useState("");
+  const canvasAssetStore = useMemo<CanvasAssetStore>(() => ({
+    upload: async (_asset, file) => {
+      const uploaded = await api.uploadImage(file);
+      return { src: uploaded.url };
+    },
+    resolve: async (asset) => {
+      const src = asset.props.src;
+      return typeof src === "string" && src.length > 0 ? src : null;
+    },
+  }), []);
   // Map from tldraw-generated shape id → DSL id, for user-drawn shapes.
   // DSL-created shapes use shape:obj.id (extractable from the id itself),
   // but user-drawn shapes get a random tldraw id that we must link via this map.
@@ -656,6 +671,17 @@ export function CanvasBoard({
     }
   }, [canvas, handleNewShape, scheduleObjectSync]);
 
+  const syncImageShapesForAsset = useCallback((editor: Editor, assetId: string) => {
+    const shapes = editor.getCurrentPageShapes().filter((shape) => {
+      if (shape.type !== "image") return false;
+      const props = asRecord(shape.props);
+      return String(props.assetId ?? "") === assetId;
+    });
+    for (const shape of shapes) {
+      syncShapeToDsl(editor, shape);
+    }
+  }, [syncShapeToDsl]);
+
   // ─── tldraw → DSL: shape deleted by user ───
   const handleDeletedShape = useCallback((shape: TLShape) => {
     if (isHydrating.current || isApplyingExternalChange.current) return;
@@ -801,6 +827,19 @@ export function CanvasBoard({
       );
     } catch (e) { console.warn("change handler failed", e); }
 
+    // Asset uploads complete asynchronously after the image shape is created.
+    // When src changes from the temporary empty value to /uploads/..., sync the
+    // referencing shape so the image object is persisted in the DSL database.
+    try {
+      disposers.push(
+        editor.sideEffects.registerAfterChangeHandler("asset" as never, (_prev: unknown, next: unknown) => {
+          const id = next && typeof next === "object" && "id" in next ? String(next.id) : "";
+          if (id) syncImageShapesForAsset(editor, id);
+          return next as never;
+        }) as () => void,
+      );
+    } catch (e) { console.warn("asset change handler failed", e); }
+
     // Shape deletions
     try {
       disposers.push(
@@ -839,12 +878,13 @@ export function CanvasBoard({
     disposers.push(() => clearInterval(interval));
 
     return () => disposers.forEach((d) => d());
-  }, [handleNewShape, syncShapeToDsl, handleDeletedShape, setSelectedObjectIds, getDslIdForShape]);
+  }, [handleNewShape, syncShapeToDsl, syncImageShapesForAsset, handleDeletedShape, setSelectedObjectIds, getDslIdForShape]);
 
   return (
     <div className="relative h-full w-full">
       <div ref={captureRootRef} className="h-full w-full">
         <Tldraw
+          assets={canvasAssetStore}
           onMount={(editor) => {
             editorRef.current = editor;
             hydrate(editor);

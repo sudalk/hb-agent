@@ -26,6 +26,7 @@ model User {
   avatar    String?
   createdAt DateTime @default(now())
   canvases  Canvas[]
+  dreamNotes DreamNote[]
 }
 
 model EmailVerification {
@@ -49,6 +50,53 @@ model EmailAllowlist {
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// ────────────────────────────────────────────────────────────────
+// DreamNote — isolated enchanted handwritten note module
+// ────────────────────────────────────────────────────────────────
+
+model DreamNote {
+  id        String   @id @default(cuid())
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title     String
+  memory    String   @default("")
+  persona   String?
+  metadata  String   @default("{}") // JSON-encoded DreamNoteMetadata
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  turns DreamNoteTurn[]
+
+  @@index([ownerId])
+}
+
+model DreamNoteTurn {
+  id             String   @id @default(cuid())
+  noteId         String
+  note           DreamNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  inputImageUrl  String
+  transcription  String
+  language       String
+  intent         String
+  replyText      String?
+  drawPrompt     String?
+  outputImageUrl String?
+  status         String   @default("done")
+  error          String?
+  metadata       String   @default("{}") // JSON-encoded DreamNoteTurnMetadata
+  createdAt      DateTime @default(now())
+
+  @@index([noteId])
+  @@index([intent])
+  @@index([status])
 }
 
 // ────────────────────────────────────────────────────────────────
