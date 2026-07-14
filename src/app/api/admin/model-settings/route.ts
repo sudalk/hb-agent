@@ -9,6 +9,8 @@ import {
   MODEL_SETTING_KEYS,
   updateModelSettings,
 } from "@/lib/db/repositories/appSettingRepo";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { recordOperation } from "@/lib/db/repositories/operationLogRepo";
 
 const modelSettingsSchema = z.object(
   Object.fromEntries(MODEL_SETTING_KEYS.map((key) => [key, z.string().trim().min(1).max(80).optional()])),
@@ -30,8 +32,17 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   return handler(async () => {
-    await requireAdmin();
+    const user = await requireAdmin();
     const body = await parseBody(req, modelSettingsSchema);
-    return { settings: await updateModelSettings(body) };
+    const settings = await updateModelSettings(body);
+    runInBackground(recordOperation({
+      userId: user.id,
+      category: "admin",
+      action: "models.update",
+      resourceType: "model_settings",
+      status: "success",
+      metadata: { changedKeys: Object.keys(body) },
+    }));
+    return { settings };
   });
 }

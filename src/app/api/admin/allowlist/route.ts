@@ -5,6 +5,8 @@ import { isAdminEmail } from "@/lib/auth/admin";
 import { getSession } from "@/lib/auth/session";
 import { forbidden, handler, parseBody, unauthorized } from "@/lib/api/response";
 import { createEmailAllowlistEntry, listEmailAllowlist } from "@/lib/db/repositories/emailAllowlistRepo";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { recordOperation } from "@/lib/db/repositories/operationLogRepo";
 
 const createSchema = z.object({
   email: z.string().email().max(254),
@@ -28,8 +30,17 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   return handler(async () => {
-    await requireAdmin();
+    const user = await requireAdmin();
     const body = await parseBody(req, createSchema);
-    return createEmailAllowlistEntry(body);
+    const entry = await createEmailAllowlistEntry(body);
+    runInBackground(recordOperation({
+      userId: user.id,
+      category: "admin",
+      action: "allowlist.create",
+      resourceType: "email_allowlist",
+      resourceId: entry.id,
+      status: "success",
+    }));
+    return entry;
   });
 }

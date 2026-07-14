@@ -23,15 +23,18 @@ import { getAnnotationById } from "@/lib/db/repositories/annotationRepo";
 import { buildAgentContext } from "@/lib/context/builder";
 import { executeGeneratorAndReviewer } from "@/lib/agents/runner";
 import { handler, notFound, badRequest } from "@/lib/api/response";
+import { assertCanvasOwner, requireUser } from "@/lib/auth/ownership";
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: string }> }) {
   return handler(async () => {
+    const user = await requireUser();
     const { runId } = await ctx.params;
     const body = await req.json().catch(() => ({}));
     const planOverride = body?.plan; // user may have modified the plan
 
     const run = await getAgentRunById(runId);
     if (!run) throw notFound("AgentRun");
+    await assertCanvasOwner(run.canvas_id, user.id);
     if (run.status !== "awaiting_plan_confirmation") {
       throw badRequest(`Run status is ${run.status}, expected awaiting_plan_confirmation`);
     }

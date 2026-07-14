@@ -16,6 +16,7 @@ import { buildAgentContext } from "@/lib/context/builder";
 import { executeAgentRun } from "@/lib/agents/runner";
 import { genAgentRunId } from "@/lib/dsl/ids";
 import { handler, parseBody, notFound, badRequest } from "@/lib/api/response";
+import { assertCanvasOwner, requireUser } from "@/lib/auth/ownership";
 
 const createSchema = z.object({
   canvasId: z.string(),
@@ -28,6 +29,8 @@ const createSchema = z.object({
 export async function POST(req: NextRequest) {
   return handler(async () => {
     const body = await parseBody(req, createSchema);
+    const user = await requireUser();
+    await assertCanvasOwner(body.canvasId, user.id);
 
     // Validate agent
     const agent = await getAgentProfile(body.agentId);

@@ -24,6 +24,7 @@ import { createOutputRecord } from "@/lib/db/repositories/outputRepo";
 import { nowIso } from "@/lib/utils/cn";
 import { handler, notFound, badRequest } from "@/lib/api/response";
 import { getVisionModelSetting } from "@/lib/db/repositories/appSettingRepo";
+import { assertCanvasOwner, requireUser } from "@/lib/auth/ownership";
 
 const inputSchema = z.object({
   imageUrl: z.string(),
@@ -37,11 +38,13 @@ const inputSchema = z.object({
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: string }> }) {
   return handler(async () => {
+    const user = await requireUser();
     const { runId } = await ctx.params;
     const body = await req.json().then((v) => inputSchema.parse(v));
 
     const run = await getAgentRunById(runId);
     if (!run) throw notFound("AgentRun");
+    await assertCanvasOwner(run.canvas_id, user.id);
     if (run.status !== "executing") {
       throw badRequest(`Run status is ${run.status}, expected executing`);
     }

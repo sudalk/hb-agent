@@ -8,7 +8,11 @@ const COOKIE_NAME = "hb_session";
 const SESSION_MAX_AGE = 60 * 60 * 24 * 30;
 
 function getAuthSecret(): string {
-  return getCloudflareEnv()?.AUTH_SECRET ?? process.env.AUTH_SECRET ?? "hb-agent-dev-session-secret";
+  const secret = getCloudflareEnv()?.AUTH_SECRET ?? process.env.AUTH_SECRET;
+  if (!secret && process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET is required in production");
+  }
+  return secret ?? "hb-agent-dev-session-secret";
 }
 
 function signSessionPayload(payload: string): string {
@@ -65,6 +69,7 @@ export async function setSession(userId: string): Promise<void> {
   const store = await cookies();
   store.set(COOKIE_NAME, createSessionValue(userId), {
     httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_MAX_AGE,

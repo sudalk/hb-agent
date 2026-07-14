@@ -41,7 +41,11 @@ export function createVerificationCode(): string {
 }
 
 export function hashVerificationCode(email: string, code: string): string {
-  const secret = readEnv("AUTH_SECRET") ?? "hb-agent-dev-auth-secret";
+  const configured = readEnv("AUTH_SECRET");
+  if (!configured && process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET is required in production");
+  }
+  const secret = configured ?? "hb-agent-dev-auth-secret";
   return createHash("sha256")
     .update(`${normalizeEmail(email)}:${code.trim()}:${secret}`)
     .digest("hex");

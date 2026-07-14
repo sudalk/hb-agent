@@ -5,6 +5,8 @@ import { isAdminEmail } from "@/lib/auth/admin";
 import { getSession } from "@/lib/auth/session";
 import { forbidden, handler, parseBody, unauthorized } from "@/lib/api/response";
 import { deleteEmailAllowlistEntry, updateEmailAllowlistEntry } from "@/lib/db/repositories/emailAllowlistRepo";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { recordOperation } from "@/lib/db/repositories/operationLogRepo";
 
 const updateSchema = z
   .object({
@@ -29,17 +31,36 @@ async function requireAdmin() {
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
   return handler(async () => {
-    await requireAdmin();
+    const user = await requireAdmin();
     const { id } = await context.params;
     const body = await parseBody(req, updateSchema);
-    return updateEmailAllowlistEntry(id, body);
+    const entry = await updateEmailAllowlistEntry(id, body);
+    runInBackground(recordOperation({
+      userId: user.id,
+      category: "admin",
+      action: "allowlist.update",
+      resourceType: "email_allowlist",
+      resourceId: id,
+      status: "success",
+      metadata: { changedKeys: Object.keys(body) },
+    }));
+    return entry;
   });
 }
 
 export async function DELETE(_req: NextRequest, context: RouteContext) {
   return handler(async () => {
-    await requireAdmin();
+    const user = await requireAdmin();
     const { id } = await context.params;
-    return deleteEmailAllowlistEntry(id);
+    const result = await deleteEmailAllowlistEntry(id);
+    runInBackground(recordOperation({
+      userId: user.id,
+      category: "admin",
+      action: "allowlist.delete",
+      resourceType: "email_allowlist",
+      resourceId: id,
+      status: "success",
+    }));
+    return result;
   });
 }

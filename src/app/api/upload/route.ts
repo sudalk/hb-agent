@@ -7,12 +7,16 @@ import { NextResponse, type NextRequest } from "next/server";
 import { storeFile } from "@/lib/storage/fileStorage";
 import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { handler, badRequest } from "@/lib/api/response";
+import { unauthorized } from "@/lib/api/response";
+import { getSession } from "@/lib/auth/session";
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 export async function POST(req: NextRequest) {
   return handler(async () => {
+    const user = await getSession();
+    if (!user) throw unauthorized("请先登录");
     let formData: FormData;
     try {
       formData = await req.formData();

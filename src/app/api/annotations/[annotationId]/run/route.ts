@@ -22,6 +22,7 @@ import { executeAgentRun } from "@/lib/agents/runner";
 import { genAgentRunId } from "@/lib/dsl/ids";
 import { handler, parseBody, notFound, badRequest } from "@/lib/api/response";
 import { runInBackground } from "@/lib/cloudflare/env";
+import { assertCanvasOwner, requireUser } from "@/lib/auth/ownership";
 
 const runSchema = z.object({
   agentId: z.string(),
@@ -35,11 +36,13 @@ type Params = { params: Promise<{ annotationId: string }> };
 
 export async function POST(req: NextRequest, ctx: Params) {
   return handler(async () => {
+    const user = await requireUser();
     const { annotationId } = await ctx.params;
     const body = await parseBody(req, runSchema);
 
     const annotation = await getAnnotationById(annotationId);
     if (!annotation) throw notFound("Annotation");
+    await assertCanvasOwner(annotation.canvas_id, user.id);
 
     const agent = await getAgentProfile(body.agentId);
     if (!agent) throw notFound("Agent");

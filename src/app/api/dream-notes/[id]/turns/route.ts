@@ -9,6 +9,8 @@ import {
 } from "@/lib/dream-notes/repository";
 import { handler, parseBody, badRequest, notFound, unauthorized, serviceUnavailable } from "@/lib/api/response";
 import { R2StorageError } from "@/lib/storage/fileStorage";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { recordOperation } from "@/lib/db/repositories/operationLogRepo";
 
 const createTurnSchema = z.object({
   imageDataUrl: z.string().min(32),
@@ -30,6 +32,7 @@ export async function GET(_req: NextRequest, ctx: Params) {
 
 export async function POST(req: NextRequest, ctx: Params) {
   return handler(async () => {
+    const startedAt = Date.now();
     const user = await getSession();
     if (!user) throw unauthorized("请先登录");
     const { id } = await ctx.params;
@@ -56,6 +59,15 @@ export async function POST(req: NextRequest, ctx: Params) {
       status: "pending",
       metadata: { phase: "vision" },
     });
+    runInBackground(recordOperation({
+      userId: user.id,
+      category: "dream_notes",
+      action: "turn.create",
+      resourceType: "dream_note_turn",
+      resourceId: turn.id,
+      status: "success",
+      durationMs: Date.now() - startedAt,
+    }));
 
     return NextResponse.json({ ok: true, data: turn }, { status: 202 });
   });

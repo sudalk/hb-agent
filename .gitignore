@@ -19,7 +19,7 @@ prisma/dev.db-journal
 prisma/migrations/dev
 
 # storage (dev uploads)
-storage
+/storage
 public/uploads
 
 # ide

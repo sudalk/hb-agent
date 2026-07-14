@@ -4,6 +4,11 @@ import { getVisionModelSetting } from "@/lib/db/repositories/appSettingRepo";
 import { storeFileFromBase64 } from "@/lib/storage/fileStorage";
 import { recognizeDreamTextWithOcr, type OcrResult } from "@/lib/dream-notes/ocr";
 import {
+  decideDreamIntent,
+  hasExplicitDrawRequest,
+  looksLikeImageDescription,
+} from "@/lib/dream-notes/intent";
+import {
   dreamImagePrompt,
   dreamNoteSystemPrompt,
   dreamNoteTextOnlyInstruction,
@@ -17,7 +22,16 @@ const answerSchema = z.object({
   transcription: z.string().min(1).catch("[手写内容]"),
   language: z.string().min(1).catch("中文"),
   noteKind: z
-    .enum(["text", "image_description", "recognizable_doodle", "random_doodle", "mixed", "unknown"])
+    .enum([
+      "text",
+      "image_description",
+      "recognizable_doodle",
+      "random_doodle",
+      "mixed_visual",
+      "mixed_text",
+      "mixed",
+      "unknown",
+    ])
     .optional()
     .nullable()
     .catch("unknown"),
@@ -29,6 +43,21 @@ const answerSchema = z.object({
   drawStyle: z.enum(["sketch", "doodle", "color"]).optional().nullable(),
   memory: z.string().optional().nullable(),
 });
+
+export interface DreamNoteReadDiagnostics {
+  ocrDurationMs: number;
+  ocrSucceeded: boolean;
+  ocrConfidence?: number;
+  modelDurationMs: number;
+  modelMode: "text" | "vision";
+  model?: string;
+  noteKind: string;
+}
+
+export interface DreamNoteReadResult {
+  answer: DreamNoteAnswer;
+  diagnostics: DreamNoteReadDiagnostics;
+}
 
 export function parseDreamInputImage(dataUrl: string): { mime: string; base64: string } {
   if (dataUrl.length > MAX_DATA_URL_LENGTH) {
@@ -50,11 +79,15 @@ export async function storeDreamInputImage(dataUrl: string): Promise<{ url: stri
 export async function readDreamNotePage(input: {
   note: DreamNoteWithTurns;
   pageImageDataUrl: string;
-}): Promise<DreamNoteAnswer> {
+}): Promise<DreamNoteReadResult> {
+  const ocrStartedAt = Date.now();
+  let ocrSucceeded = true;
   const ocr = await recognizeDreamTextWithOcr(input.pageImageDataUrl).catch((err) => {
+    ocrSucceeded = false;
     console.warn("[dream-notes] OCR failed, falling back to vision-only:", err instanceof Error ? err.message : String(err));
     return null;
   });
+  const ocrDurationMs = Date.now() - ocrStartedAt;
 
   const history = input.note.turns
     .filter((turn) => turn.status === "done")
@@ -71,9 +104,11 @@ export async function readDreamNotePage(input: {
   const system = dreamNoteSystemPrompt({ memory: input.note.memory, persona: input.note.persona }) + (history ? `\n\n最近几轮：\n${history}` : "");
   const ocrText = ocr?.text;
   const ocrConfidence = ocr?.confidence;
+  const textOnly = shouldUseTextOnlyFastPath(ocr);
 
+  const modelStartedAt = Date.now();
   let raw: string;
-  if (shouldUseTextOnlyFastPath(ocr)) {
+  if (textOnly) {
     raw = await llmGenerateText({
       model,
       system,
@@ -110,15 +145,27 @@ export async function readDreamNotePage(input: {
         temperature: 0.55,
       });
   }
+  const modelDurationMs = Date.now() - modelStartedAt;
 
   const json = extractJson(raw);
   if (!json) {
     return {
-      transcription: "[手写内容]",
-      language: "中文",
-      intent: "text",
-      reply: "这行字像刚从纸面醒来，我先把它轻轻收进这一页。再写近一点，我会更清楚地回应你。",
-      memory: input.note.memory,
+      answer: {
+        transcription: "[手写内容]",
+        language: "中文",
+        intent: "text",
+        reply: "这行字像刚从纸面醒来，我先把它轻轻收进这一页。再写近一点，我会更清楚地回应你。",
+        memory: input.note.memory,
+      },
+      diagnostics: {
+        ocrDurationMs,
+        ocrSucceeded,
+        ocrConfidence,
+        modelDurationMs,
+        modelMode: textOnly ? "text" : "vision",
+        model,
+        noteKind: "unknown",
+      },
     };
   }
 
@@ -136,13 +183,24 @@ export async function readDreamNotePage(input: {
       ? `A beautiful dreamy full-color illustration inspired by ${parsed.visualSubject?.trim() || transcription}, polished composition, luminous atmosphere, no text`
       : undefined);
   return {
-    transcription,
-    language: parsed.language,
-    intent,
-    reply: intent === "text" ? parsed.reply || fallbackDreamReply(parsed.language) : parsed.reply ?? undefined,
-    drawPrompt: intent === "draw" ? drawPrompt : undefined,
-    drawStyle: parsed.drawStyle ?? undefined,
-    memory: parsed.memory ?? undefined,
+    answer: {
+      transcription,
+      language: parsed.language,
+      intent,
+      reply: intent === "text" ? parsed.reply || fallbackDreamReply(parsed.language) : parsed.reply ?? undefined,
+      drawPrompt: intent === "draw" ? drawPrompt : undefined,
+      drawStyle: parsed.drawStyle ?? undefined,
+      memory: parsed.memory ?? undefined,
+    },
+    diagnostics: {
+      ocrDurationMs,
+      ocrSucceeded,
+      ocrConfidence,
+      modelDurationMs,
+      modelMode: textOnly ? "text" : "vision",
+      model,
+      noteKind: parsed.noteKind ?? "unknown",
+    },
   };
 }
 
@@ -225,89 +283,6 @@ function looksLikeSelfContainedText(text: string): boolean {
   const compact = text.replace(/\s+/g, "");
   if (compact.length >= 4) return true;
   return /[?？!！。.]$/.test(text);
-}
-
-type RecognizedNoteKind =
-  | "text"
-  | "image_description"
-  | "recognizable_doodle"
-  | "random_doodle"
-  | "mixed"
-  | "unknown";
-
-function decideDreamIntent(input: {
-  transcription: string;
-  drawPrompt: string | null | undefined;
-  modelIntent: "text" | "draw";
-  noteKind: RecognizedNoteKind;
-  visualSubject: string | null | undefined;
-}): "text" | "draw" {
-  const text = input.transcription.trim();
-  const prompt = input.drawPrompt?.trim() ?? "";
-  const subject = input.visualSubject?.trim() ?? "";
-  const source = `${text}\n${prompt}`;
-
-  // Stage 2a: explicit creative commands always win, even if the model's
-  // coarse intent label was conservative.
-  if (hasExplicitDrawRequest(source)) return "draw";
-
-  // Stage 2b: a recognizable doodle is an image seed only when it has a real
-  // subject. Random lines, symbols, and vague geometric marks stay conversational.
-  if (
-    (input.noteKind === "recognizable_doodle" ||
-      (input.noteKind === "mixed" && input.modelIntent === "draw")) &&
-    hasDrawableSubject(subject)
-  ) {
-    return "draw";
-  }
-
-  // Stage 2c: written image descriptions can draw, but only when there is
-  // enough visual detail. This prevents single words like "cat" from drawing.
-  if (input.noteKind === "image_description" && looksLikeImageDescription(text)) {
-    return "draw";
-  }
-
-  if (input.noteKind === "random_doodle" || input.noteKind === "unknown") {
-    return "text";
-  }
-
-  // Stage 2d: keep a narrow fallback for older model responses that only set
-  // intent=draw and do not provide noteKind.
-  if (input.modelIntent === "draw" && looksLikeImageDescription(text)) {
-    return "draw";
-  }
-
-  return "text";
-}
-
-function hasExplicitDrawRequest(text: string): boolean {
-  return (
-    /(?:^|[\s，。！？、])(?:请|帮我|给我|想要|我要|我想)?(?:画|绘制)(?!了)[^，。！？\n]{1,60}/.test(text) ||
-    /(?:生成|生图|出图|做成|变成|变为|转成|改成|设计)(?:[\s\S]{0,60})(?:图|图片|图像|画|画面|插画|海报|头像|壁纸|简笔画|涂鸦|logo)/i.test(text) ||
-    /(?:^|\s)(?:please\s+)?(?:draw|sketch|illustrate)\s+(?!the\s+word\b).{2,80}/i.test(text) ||
-    /(?:generate|create|make|turn|convert|design)(?:[\s\S]{0,60})(?:image|picture|illustration|poster|avatar|wallpaper|sketch|doodle|drawing|logo)/i.test(text)
-  );
-}
-
-function looksLikeImageDescription(text: string): boolean {
-  if (text.length < 8) return false;
-  if (/[?？]$/.test(text)) return false;
-
-  const visualCuePatterns = [
-    /(?:一只|一个|一位|一座|一片|一幅|一张|a |an |the )/i,
-    /(?:猫|狗|鸟|龙|人|女孩|男孩|机器人|城堡|森林|海|天空|月亮|星空|城市|房子|花|山|船|风景|场景|character|cat|dog|castle|forest|ocean|sky|moon|city|house|flower|mountain|scene)/i,
-    /(?:红|蓝|绿|金|黑|白|紫|彩色|发光|透明|柔和|明亮|昏暗|red|blue|green|gold|black|white|colorful|glowing|soft|bright|dark)/i,
-    /(?:在.+里|站在|坐在|飞在|漂浮|穿着|拿着|旁边|背景|at |in |on |under |beside |wearing|holding|floating|flying|background)/i,
-    /(?:水彩|油画|像素|赛博|奇幻|梦幻|电影感|构图|光线|色彩|风格|watercolor|oil painting|pixel|cyberpunk|fantasy|dreamy|cinematic|composition|lighting|style)/i,
-  ];
-
-  const cueCount = visualCuePatterns.reduce((count, pattern) => count + (pattern.test(text) ? 1 : 0), 0);
-  return cueCount >= 3;
-}
-
-function hasDrawableSubject(subject: string): boolean {
-  if (subject.length < 1) return false;
-  return !/(?:无|没有|不清楚|看不清|未知|unknown|none|random|scribble|line|lines|shape|symbol|abstract|circle|square|triangle|乱|线条|抽象|符号|圆|方形|三角形|几何)/i.test(subject);
 }
 
 function fallbackDreamReply(language: string): string {

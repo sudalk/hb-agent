@@ -14,7 +14,6 @@ export async function getCloudflareAccessIdentity(): Promise<AccessIdentity | nu
   const env = getCloudflareEnv();
   const headerStore = await headers();
   const jwt = headerStore.get("cf-access-jwt-assertion");
-  const emailHeader = headerStore.get("cf-access-authenticated-user-email");
   const teamDomain = env?.CF_ACCESS_TEAM_DOMAIN?.trim();
   const audience = env?.CF_ACCESS_AUD?.trim();
 
@@ -27,10 +26,6 @@ export async function getCloudflareAccessIdentity(): Promise<AccessIdentity | nu
     });
     const email = typeof payload.email === "string" ? payload.email : "";
     return email ? { email } : null;
-  }
-
-  if (emailHeader && env?.CF_ACCESS_TRUST_EMAIL_HEADER !== "false") {
-    return { email: emailHeader };
   }
 
   return null;
