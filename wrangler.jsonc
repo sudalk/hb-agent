@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hb-agent",
+  "main": ".open-next/worker.js",
+  "account_id": "9840cab0ec8fa56b06e765b0764ced43",
+  "compatibility_date": "2026-06-29",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "hb.myelephantgo.xyz",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "hb-agent"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hb-agent-db",
+      "database_id": "2dcca87c-6379-48fb-a5fc-dd1eebed0c9d"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "UPLOADS",
+      "bucket_name": "hb-agent-uploads"
+    }
+  ],
+  "vars": {
+    "APP_BASE_URL": "https://hb.myelephantgo.xyz",
+    "AUTH_EMAIL_ALLOWLIST": "likuai2026@proton.me"
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}

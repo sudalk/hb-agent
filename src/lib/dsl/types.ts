@@ -49,6 +49,14 @@ export interface ObjectTextContent {
   format?: "plain" | "markdown";
 }
 
+export interface ObjectRichTextContent {
+  kind: "rich_text";
+  markdown: string;
+  html?: string;
+  json?: Record<string, unknown>;
+  plain_text?: string;
+}
+
 export interface ObjectImageContent {
   kind: "image";
   url: string;
@@ -88,6 +96,8 @@ export interface ObjectDiagramContent {
   mermaid_code: string;
   diagram_type?: string;
   summary?: string;
+  nodes?: Array<{ id: string; label: string; type?: string }>;
+  edges?: Array<{ from: string; to: string; label?: string }>;
 }
 
 export interface ObjectShapeContent {
@@ -98,6 +108,7 @@ export interface ObjectShapeContent {
 
 export type ObjectContent =
   | ObjectTextContent
+  | ObjectRichTextContent
   | ObjectImageContent
   | ObjectCodeContent
   | ObjectDiagramNodeContent

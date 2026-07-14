@@ -21,6 +21,8 @@ import { buildUnderstanding } from "@/lib/agents/understanding";
 import { executeAgentRun } from "@/lib/agents/runner";
 import { genAgentRunId } from "@/lib/dsl/ids";
 import { handler, parseBody, notFound, badRequest } from "@/lib/api/response";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { assertCanvasOwner, requireUser } from "@/lib/auth/ownership";
 
 const runSchema = z.object({
   agentId: z.string(),
@@ -34,11 +36,13 @@ type Params = { params: Promise<{ annotationId: string }> };
 
 export async function POST(req: NextRequest, ctx: Params) {
   return handler(async () => {
+    const user = await requireUser();
     const { annotationId } = await ctx.params;
     const body = await parseBody(req, runSchema);
 
     const annotation = await getAnnotationById(annotationId);
     if (!annotation) throw notFound("Annotation");
+    await assertCanvasOwner(annotation.canvas_id, user.id);
 
     const agent = await getAgentProfile(body.agentId);
     if (!agent) throw notFound("Agent");
@@ -129,16 +133,19 @@ export async function POST(req: NextRequest, ctx: Params) {
 
     // If autoConfirm, immediately execute
     if (body.autoConfirm) {
-      void executeAgentRun({
-        runId,
-        agent,
-        ctx: execCtx,
-        triggerAnnotation: annotation,
-        canvasId: annotation.canvas_id,
-        selectionId,
-      }).catch((err: unknown) => {
-        console.error(`[agent-run ${runId}] execution error`, err);
-      });
+      runInBackground(
+        executeAgentRun({
+          runId,
+          agent,
+          ctx: execCtx,
+          triggerAnnotation: annotation,
+          canvasId: annotation.canvas_id,
+          selectionId,
+        }),
+        (err) => {
+          console.error(`[agent-run ${runId}] execution error`, err);
+        },
+      );
     }
 
     const final = await getAgentRunById_static(runId) ?? run;

@@ -3,11 +3,15 @@ node_modules
 out
 dist
 build
+.open-next
+.wrangler
 
 # env
 .env
 .env.local
 .env*.local
+.dev.vars
+.dev.vars.*
 
 # prisma / db
 prisma/dev.db
@@ -15,7 +19,7 @@ prisma/dev.db-journal
 prisma/migrations/dev
 
 # storage (dev uploads)
-storage
+/storage
 public/uploads
 
 # ide

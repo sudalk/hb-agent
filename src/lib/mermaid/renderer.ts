@@ -3,9 +3,7 @@
 // Mermaid 11.x needs a DOM to render. We use jsdom to provide one.
 
 import { JSDOM } from "jsdom";
-import { writeFile, mkdir } from "fs/promises";
-import { existsSync } from "fs";
-import { join } from "path";
+import { storeFile } from "@/lib/storage/fileStorage";
 
 // Set up a fake DOM environment for mermaid
 let domReady = false;
@@ -71,12 +69,6 @@ export async function renderMermaidToSvg(code: string): Promise<string> {
  */
 export async function renderMermaidToSvgFile(code: string, namePrefix: string): Promise<string> {
   const svg = await renderMermaidToSvg(code);
-  const uploadsDir = join(process.cwd(), "public", "uploads");
-  if (!existsSync(uploadsDir)) {
-    await mkdir(uploadsDir, { recursive: true });
-  }
-  const filename = `${namePrefix}-${Date.now()}.svg`;
-  const filepath = join(uploadsDir, filename);
-  await writeFile(filepath, svg, "utf-8");
-  return `/uploads/${filename}`;
+  const stored = await storeFile(new TextEncoder().encode(svg), "image/svg+xml", "svg");
+  return stored.url;
 }

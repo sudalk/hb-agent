@@ -42,7 +42,7 @@ export const reviewAgent = createAgentProfile({
 - 风险 severity 用 critical / high / medium / low，不要随意。
 - 必须给出 mitigation，不能只指出问题不给方案。`,
   outputSchemaId: "risk_list",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.4,
   maxContextTokens: 10000,
 });

@@ -11,6 +11,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { llmGenerateImage, llmImageStubMode } from "@/lib/llm/client";
 import { handler, parseBody, badRequest } from "@/lib/api/response";
+import { unauthorized } from "@/lib/api/response";
+import { getSession } from "@/lib/auth/session";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { recordOperation } from "@/lib/db/repositories/operationLogRepo";
 
 const generateSchema = z.object({
   prompt: z.string().min(1).max(4000),
@@ -21,13 +25,42 @@ const generateSchema = z.object({
 
 export async function POST(req: NextRequest) {
   return handler(async () => {
+    const user = await getSession();
+    if (!user) throw unauthorized("请先登录");
+    const startedAt = Date.now();
     const body = await parseBody(req, generateSchema);
-    const images = await llmGenerateImage({
-      prompt: body.prompt,
-      size: body.size,
-      n: body.n,
+    let images: Awaited<ReturnType<typeof llmGenerateImage>>;
+    try {
+      images = await llmGenerateImage({
+        prompt: body.prompt,
+        size: body.size,
+        n: body.n,
+        model: body.model,
+      });
+    } catch (err) {
+      runInBackground(recordOperation({
+        userId: user.id,
+        category: "image",
+        action: "image.generate",
+        resourceType: "direct_image",
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        model: body.model,
+        errorCode: "image_generate_failed",
+        errorMessage: err instanceof Error ? err.message : "Image generation failed",
+      }));
+      throw err;
+    }
+    runInBackground(recordOperation({
+      userId: user.id,
+      category: "image",
+      action: "image.generate",
+      resourceType: "direct_image",
+      status: "success",
+      durationMs: Date.now() - startedAt,
       model: body.model,
-    });
+      metadata: { count: images.length, size: body.size },
+    }));
     return NextResponse.json({
       ok: true,
       data: {

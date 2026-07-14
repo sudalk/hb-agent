@@ -32,6 +32,7 @@ import type {
 import { getOutputSchema } from "@/lib/agents/schemas";
 import type { Annotation } from "@/lib/dsl/types";
 import { getBuiltInAgentByRole } from "@/lib/agents/profiles";
+import { withConfiguredModel } from "@/lib/db/repositories/appSettingRepo";
 
 // ────────────────────────────────────────────────────────────────
 // Execute
@@ -103,7 +104,7 @@ function modePromptHint(mode: GenerateMode | undefined): string {
   if (mode === "image") {
     return "\n\n## 当前模式：图片\n用户选择了图片模式。你必须输出 canvas_patch 类型，并填写 image_prompt 字段（英文描述）。如果选中了图片，image_prompt 描述如何编辑；否则描述要生成什么图片。不要生成 Mermaid 或纯文本。";
   }
-  return "\n\n## 当前模式：文本\n用户选择了文本模式。你必须输出 canvas_patch 类型，在 shapes 里放 text 形状。不要生成 Mermaid 或图片。";
+  return "\n\n## 当前模式：文本\n用户选择了文本模式。你必须输出 canvas_patch 类型。正文、方案、总结、PRD 这类长文本必须放在一个主 text 形状里，使用 Markdown 段落组织，不要一行拆一个形状。不要生成 Mermaid 或图片。";
 }
 
 // Zod schemas for Planner and Reviewer (inline, not registered in the schema registry)
@@ -152,7 +153,7 @@ export async function executeAgentRun(params: ExecuteParams): Promise<Output> {
 
     // Step 2: Planner — 生成执行计划
     await log(runId, progress, "🧭 Planner 分析需求", "running");
-    const planner = getBuiltInAgentByRole("planner") ?? agent;
+    const planner = await withConfiguredModel(getBuiltInAgentByRole("planner") ?? agent);
     const planStep: RunStep = {
       id: genRunStepId(),
       role: "planner",
@@ -247,7 +248,7 @@ export async function executeReplan(params: {
 
     // Planner with feedback
     await log(runId, progress, "🧭 Planner 重新规划", "running");
-    const planner = getBuiltInAgentByRole("planner") ?? agent;
+    const planner = await withConfiguredModel(getBuiltInAgentByRole("planner") ?? agent);
     const planStep: RunStep = {
       id: genRunStepId(),
       role: "planner",
@@ -336,7 +337,7 @@ export async function executeRegenerate(params: {
 
     // Generator with feedback
     await log(runId, progress, "⚡ Generator 重新生成", "running");
-    const generator = getBuiltInAgentByRole("generator") ?? agent;
+    const generator = await withConfiguredModel(getBuiltInAgentByRole("generator") ?? agent);
     const genStep: RunStep = {
       id: genRunStepId(),
       role: "generator",
@@ -378,13 +379,19 @@ export async function executeRegenerate(params: {
     } else if (decision.id === "canvas_patch") {
       const patchBody = body as { image_prompt?: string; shapes?: unknown[]; generated_image_url?: string };
       const selectedImage = ctx.selection.objects.find((o) => o.content.kind === "image");
+      // Track whether the plan required an image — if so and image gen fails,
+      // we must mark the run as failed (not succeeded) so the user can retry.
+      let imageRequired = false;
+      let imageGenFailed = false;
       if (selectedImage && patchBody.image_prompt) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 图生图", "running");
         try {
           const { localImageToDataUrl } = await import("@/lib/llm/client");
           const imgUrl = selectedImage.content.kind === "image" ? selectedImage.content.url : "";
           const dataUrl = await localImageToDataUrl(imgUrl);
           if (!dataUrl) {
+            imageGenFailed = true;
             await log(runId, progress, "调用 gpt-image-2 图生图", "failed", "图片读取失败");
           } else {
             const base64 = dataUrl.replace(/^data:[^;]+;base64,/, "");
@@ -398,12 +405,16 @@ export async function executeRegenerate(params: {
               body.generated_image_url = imgs[0].url;
               await log(runId, progress, "调用 gpt-image-2 图生图", "done", "新图已生成");
               outputTitle = "🖼️ AI 编辑图片";
+            } else {
+              imageGenFailed = true;
             }
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 图生图", "failed", (e as Error).message);
         }
       } else if (patchBody.image_prompt && patchBody.image_prompt.trim()) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 文生图", "running");
         try {
           const imgs = await llmGenerateImage({
@@ -415,17 +426,33 @@ export async function executeRegenerate(params: {
             body.generated_image_url = imgs[0].url;
             await log(runId, progress, "调用 gpt-image-2 文生图", "done", "图片已生成");
             outputTitle = "🖼️ AI 生成图片";
+          } else {
+            imageGenFailed = true;
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 文生图", "failed", (e as Error).message);
         }
+      }
+
+      // If the plan required an image but generation failed, abort the run
+      // (don't create a half-output and mark the run as succeeded — that
+      // confused users into thinking an image was produced when it wasn't).
+      if (imageRequired && imageGenFailed) {
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: "图片生成失败，可点击重新生成重试",
+          finishedAt: nowIso(),
+          progress,
+        }).catch(() => {});
+        return;
       }
     }
     await log(runId, progress, "后处理", "done");
 
     // Reviewer
     await log(runId, progress, "🔍 Reviewer 审查", "running");
-    const reviewer = getBuiltInAgentByRole("reviewer") ?? agent;
+    const reviewer = await withConfiguredModel(getBuiltInAgentByRole("reviewer") ?? agent);
     const revStep: RunStep = {
       id: genRunStepId(),
       role: "reviewer",
@@ -534,7 +561,7 @@ export async function executeGeneratorAndReviewer(params: {
 
     // Step 4: Generator — 按计划生成
     await log(runId, progress, "⚡ Generator 生成内容", "running");
-    const generator = getBuiltInAgentByRole("generator") ?? agent;
+    const generator = await withConfiguredModel(getBuiltInAgentByRole("generator") ?? agent);
     const genStep: RunStep = {
       id: genRunStepId(),
       role: "generator",
@@ -572,13 +599,19 @@ export async function executeGeneratorAndReviewer(params: {
     } else if (decision.id === "canvas_patch") {
       const patchBody = body as { image_prompt?: string; shapes?: unknown[]; generated_image_url?: string };
       const selectedImage = ctx.selection.objects.find((o) => o.content.kind === "image");
+      // Track whether the plan required an image — if so and image gen fails,
+      // we must mark the run as failed (not succeeded) so the user can retry.
+      let imageRequired = false;
+      let imageGenFailed = false;
       if (selectedImage && patchBody.image_prompt) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 图生图", "running");
         try {
           const { localImageToDataUrl } = await import("@/lib/llm/client");
           const imgUrl = selectedImage.content.kind === "image" ? selectedImage.content.url : "";
           const dataUrl = await localImageToDataUrl(imgUrl);
           if (!dataUrl) {
+            imageGenFailed = true;
             await log(runId, progress, "调用 gpt-image-2 图生图", "failed", "图片读取失败");
           } else {
             const base64 = dataUrl.replace(/^data:[^;]+;base64,/, "");
@@ -592,12 +625,16 @@ export async function executeGeneratorAndReviewer(params: {
               body.generated_image_url = imgs[0].url;
               await log(runId, progress, "调用 gpt-image-2 图生图", "done", "新图已生成");
               outputTitle = "🖼️ AI 编辑图片";
+            } else {
+              imageGenFailed = true;
             }
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 图生图", "failed", (e as Error).message);
         }
       } else if (patchBody.image_prompt && patchBody.image_prompt.trim()) {
+        imageRequired = true;
         await log(runId, progress, "调用 gpt-image-2 文生图", "running");
         try {
           const imgs = await llmGenerateImage({
@@ -609,17 +646,32 @@ export async function executeGeneratorAndReviewer(params: {
             body.generated_image_url = imgs[0].url;
             await log(runId, progress, "调用 gpt-image-2 文生图", "done", "图片已生成");
             outputTitle = "🖼️ AI 生成图片";
+          } else {
+            imageGenFailed = true;
           }
         } catch (e) {
+          imageGenFailed = true;
           await log(runId, progress, "调用 gpt-image-2 文生图", "failed", (e as Error).message);
         }
+      }
+
+      // If the plan required an image but generation failed, abort the run
+      // (don't create a half-output and mark the run as succeeded).
+      if (imageRequired && imageGenFailed) {
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: "图片生成失败，可点击重新生成重试",
+          finishedAt: nowIso(),
+          progress,
+        }).catch(() => {});
+        return;
       }
     }
     await log(runId, progress, "后处理", "done");
 
     // Step 6: Reviewer — 审查产物
     await log(runId, progress, "🔍 Reviewer 审查", "running");
-    const reviewer = getBuiltInAgentByRole("reviewer") ?? agent;
+    const reviewer = await withConfiguredModel(getBuiltInAgentByRole("reviewer") ?? agent);
     const revStep: RunStep = {
       id: genRunStepId(),
       role: "reviewer",

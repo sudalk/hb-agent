@@ -1,8 +1,6 @@
-// POST /api/auth/login — fake login (any username, password = 123456)
-import { NextResponse, type NextRequest } from "next/server";
+// POST /api/auth/login — legacy password login disabled.
+import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { loginOrRegister } from "@/lib/db/repositories/userRepo";
-import { setSession } from "@/lib/auth/session";
 import { handler, badRequest } from "@/lib/api/response";
 
 const inputSchema = z.object({
@@ -12,12 +10,7 @@ const inputSchema = z.object({
 
 export async function POST(req: NextRequest) {
   return handler(async () => {
-    const body = await req.json().then((v) => inputSchema.parse(v));
-    const user = await loginOrRegister(body.name, body.password);
-    if (!user) {
-      throw badRequest("账号或密码错误（密码必须是 123456）");
-    }
-    await setSession(user.id);
-    return NextResponse.json({ ok: true, data: user });
+    await req.json().then((v) => inputSchema.parse(v));
+    throw badRequest("请使用邮箱验证码登录");
   });
 }

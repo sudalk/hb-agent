@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowUpRight, BookOpenText, LayoutDashboard, Loader2, LogOut, Plus, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+type DashboardTab = "canvases" | "dream-notes";
 
 interface CanvasCard {
   id: string;
@@ -12,62 +16,136 @@ interface CanvasCard {
   updated_at: string;
 }
 
+interface DreamNoteCard {
+  id: string;
+  title: string;
+  memory: string;
+  created_at: string;
+  updated_at: string;
+}
+
 interface SessionUser {
   id: string;
   name: string;
   avatar?: string | null;
+  isAdmin?: boolean;
+}
+
+function formatTime(value: string): string {
+  return new Date(value).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getInitialTab(): DashboardTab {
+  if (typeof window === "undefined") return "canvases";
+  const view = new URLSearchParams(window.location.search).get("view");
+  return view === "dream-notes" ? "dream-notes" : "canvases";
 }
 
 export default function DashboardPage() {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<DashboardTab>(getInitialTab);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [canvases, setCanvases] = useState<CanvasCard[]>([]);
+  const [notes, setNotes] = useState<DreamNoteCard[]>([]);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
+  const [creatingCanvas, setCreatingCanvas] = useState(false);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [newCanvasTitle, setNewCanvasTitle] = useState("");
+  const [newNoteTitle, setNewNoteTitle] = useState("");
 
   useEffect(() => {
     (async () => {
-      const resp = await fetch("/api/auth/me");
-      const result = await resp.json();
-      if (!result.ok || !result.data) {
-        router.push("/login");
-        return;
+      try {
+        const resp = await fetch("/api/auth/me");
+        const result = await resp.json();
+        if (!result.ok || !result.data) {
+          router.push("/login");
+          return;
+        }
+        setUser(result.data);
+
+        const [canvasResp, notesResp] = await Promise.all([
+          fetch("/api/canvases"),
+          fetch("/api/dream-notes"),
+        ]);
+        if (canvasResp.ok) {
+          const listResult = await canvasResp.json();
+          if (listResult.ok) setCanvases(listResult.data);
+        }
+        if (notesResp.ok) {
+          const listResult = await notesResp.json();
+          if (listResult.ok) setNotes(listResult.data);
+        }
+      } finally {
+        setLoading(false);
       }
-      setUser(result.data);
-      const listResp = await fetch("/api/canvases");
-      const listResult = await listResp.json();
-      if (listResult.ok) {
-        setCanvases(listResult.data);
-      }
-      setLoading(false);
     })();
   }, [router]);
 
-  const handleCreate = async () => {
-    if (!newTitle.trim()) return;
-    setCreating(true);
+  const canvasLastUpdated = useMemo(() => {
+    if (!canvases.length) return "暂无";
+    return formatTime(canvases[0].updated_at);
+  }, [canvases]);
+
+  const noteLastUpdated = useMemo(() => {
+    if (!notes.length) return "暂无";
+    return formatTime(notes[0].updated_at);
+  }, [notes]);
+
+  const changeTab = useCallback((value: string) => {
+    const next = value === "dream-notes" ? "dream-notes" : "canvases";
+    setActiveTab(next);
+    const url = next === "dream-notes" ? "/dashboard?view=dream-notes" : "/dashboard";
+    window.history.replaceState(null, "", url);
+  }, []);
+
+  const handleCreateCanvas = async () => {
+    if (!newCanvasTitle.trim()) return;
+    setCreatingCanvas(true);
     try {
       const resp = await fetch("/api/canvases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: newTitle.trim() }),
+        body: JSON.stringify({ title: newCanvasTitle.trim() }),
       });
       const result = await resp.json();
-      if (result.ok) {
-        router.push(`/canvas/${result.data.id}`);
-      }
+      if (result.ok) router.push(`/canvas/${result.data.id}`);
     } finally {
-      setCreating(false);
+      setCreatingCanvas(false);
     }
   };
 
-  const handleDelete = async (id: string, title: string) => {
+  const handleCreateNote = async () => {
+    const title = newNoteTitle.trim() || `梦幻笔记 ${new Date().toLocaleDateString("zh-CN")}`;
+    setCreatingNote(true);
+    try {
+      const resp = await fetch("/api/dream-notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      const result = await resp.json();
+      if (result.ok) router.push(`/dream-notes/${result.data.id}`);
+    } finally {
+      setCreatingNote(false);
+    }
+  };
+
+  const handleDeleteCanvas = async (id: string, title: string) => {
     if (!confirm(`删除画板「${title}」？此操作不可恢复`)) return;
     const resp = await fetch(`/api/canvases/${id}`, { method: "DELETE" });
-    if (resp.ok) {
-      setCanvases((prev) => prev.filter((c) => c.id !== id));
-    }
+    if (resp.ok) setCanvases((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handleDeleteNote = async (id: string, title: string) => {
+    if (!confirm(`删除梦幻笔记「${title}」？此操作不可恢复`)) return;
+    const resp = await fetch(`/api/dream-notes/${id}`, { method: "DELETE" });
+    if (resp.ok) setNotes((prev) => prev.filter((note) => note.id !== id));
   };
 
   const handleLogout = async () => {
@@ -76,95 +154,255 @@ export default function DashboardPage() {
   };
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-muted-foreground">加载中...</div>;
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        正在加载工作台
+      </div>
+    );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50">
-      {/* Header */}
-      <header className="bg-white border-b">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <h1 className="text-lg font-bold">🎨 AI 画布工作台</h1>
+    <div className="min-h-screen bg-slate-50 text-slate-950">
+      <header className="border-b border-slate-200 bg-slate-50">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">
-            <span className="text-sm text-muted-foreground">
-              👤 {user?.name}
-            </span>
-            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-xs">
-              退出登录
+            <div className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-slate-700">
+              <LayoutDashboard className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-sm font-semibold tracking-normal">工作台</h1>
+              <p className="text-xs text-slate-500">管理画布和梦幻笔记</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="hidden text-right sm:block">
+              <div className="text-xs font-medium text-slate-700">{user?.name}</div>
+              <div className="text-[11px] text-slate-500">{user?.isAdmin ? "管理员" : "内测账号"}</div>
+            </div>
+            {user?.isAdmin && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => router.push("/dashboard/admin")}
+                className="border-slate-200 bg-slate-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                白名单
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={handleLogout} className="border-slate-200 bg-slate-50">
+              <LogOut className="h-3.5 w-3.5" />
+              退出
             </Button>
           </div>
         </div>
       </header>
 
-      {/* Main */}
-      <main className="max-w-6xl mx-auto px-6 py-8">
-        {/* Create new */}
-        <section className="mb-8">
-          <h2 className="text-sm font-semibold text-muted-foreground mb-3">新建画板</h2>
-          <div className="flex gap-2">
-            <Input
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleCreate(); }}
-              placeholder="画板名称，如：登录流程设计"
-              className="max-w-sm"
-            />
-            <Button onClick={handleCreate} disabled={creating || !newTitle.trim()}>
-              {creating ? "创建中..." : "＋ 创建画板"}
-            </Button>
+      <main className="mx-auto max-w-7xl px-6 py-7">
+        <Tabs value={activeTab} onValueChange={changeTab}>
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+            <TabsList className="h-10 rounded-md bg-slate-100 p-1 text-slate-500">
+              <TabsTrigger
+                value="canvases"
+                className="gap-2 data-[state=active]:bg-slate-50"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5" />
+                AI 画布
+              </TabsTrigger>
+              <TabsTrigger
+                value="dream-notes"
+                className="gap-2 data-[state=active]:bg-slate-50"
+              >
+                <BookOpenText className="h-3.5 w-3.5" />
+                梦幻笔记
+              </TabsTrigger>
+            </TabsList>
+            <div className="text-xs text-slate-500">
+              {activeTab === "canvases"
+                ? `画板 ${canvases.length} 个，最近更新 ${canvasLastUpdated}`
+                : `笔记 ${notes.length} 本，最近更新 ${noteLastUpdated}`}
+            </div>
           </div>
-        </section>
 
-        {/* Canvas list */}
-        <section>
-          <h2 className="text-sm font-semibold text-muted-foreground mb-3">
-            我的画板（{canvases.length}）
-          </h2>
-          {canvases.length === 0 ? (
-            <div className="text-center py-20 text-muted-foreground">
-              <p className="text-4xl mb-3">📋</p>
-              <p className="text-sm">还没有画板，创建一个开始吧</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {canvases.map((c) => (
-                <div
-                  key={c.id}
-                  className="group bg-white rounded-lg border shadow-sm hover:shadow-md transition-shadow overflow-hidden"
+          <TabsContent value="canvases" className="mt-0">
+            <section className="grid gap-4 md:grid-cols-[1fr_360px] md:items-end">
+              <div>
+                <h2 className="text-xl font-semibold tracking-normal text-slate-950">画板管理</h2>
+                <p className="mt-1 text-xs text-slate-500">批注、Agent 协作、生成和整理。</p>
+              </div>
+
+              <div className="flex gap-2">
+                <Input
+                  value={newCanvasTitle}
+                  onChange={(e) => setNewCanvasTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleCreateCanvas();
+                  }}
+                  placeholder="新画板名称"
+                  className="border-slate-200 bg-slate-100 shadow-none focus-visible:ring-slate-400"
+                />
+                <Button
+                  onClick={handleCreateCanvas}
+                  disabled={creatingCanvas || !newCanvasTitle.trim()}
+                  className="shrink-0 bg-slate-950 text-slate-50 hover:bg-slate-800"
                 >
-                  {/* Thumbnail */}
-                  <button
-                    onClick={() => router.push(`/canvas/${c.id}`)}
-                    className="block w-full h-32 bg-gradient-to-br from-blue-50 to-purple-50 hover:from-blue-100 hover:to-purple-100 transition-colors flex items-center justify-center"
-                  >
-                    <span className="text-4xl opacity-50">🎨</span>
-                  </button>
-                  {/* Body */}
-                  <div className="p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        onClick={() => router.push(`/canvas/${c.id}`)}
-                        className="flex-1 text-left font-medium text-sm hover:text-blue-600 truncate"
-                      >
-                        {c.title}
-                      </button>
-                      <button
-                        onClick={() => handleDelete(c.id, c.title)}
-                        className="text-muted-foreground hover:text-red-600 text-xs opacity-0 group-hover:opacity-100 transition-opacity"
-                        title="删除"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground mt-1">
-                      更新于 {new Date(c.updated_at).toLocaleString("zh-CN")}
-                    </p>
+                  {creatingCanvas ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  创建
+                </Button>
+              </div>
+            </section>
+
+            <section className="mt-6 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+              <div className="grid grid-cols-[1fr_160px_160px_92px] border-b border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-medium text-slate-500 max-md:hidden">
+                <div>名称</div>
+                <div>创建时间</div>
+                <div>更新时间</div>
+                <div className="text-right">操作</div>
+              </div>
+
+              {canvases.length === 0 ? (
+                <div className="px-6 py-16 text-center">
+                  <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-slate-500">
+                    <LayoutDashboard className="h-5 w-5" />
                   </div>
+                  <p className="mt-4 text-sm font-medium text-slate-800">还没有画板</p>
+                  <p className="mt-1 text-xs text-slate-500">输入名称并创建第一个工作画布。</p>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {canvases.map((canvas) => (
+                    <div
+                      key={canvas.id}
+                      className="grid grid-cols-[1fr_160px_160px_92px] items-center px-4 py-3 text-sm transition-colors hover:bg-slate-100 max-md:grid-cols-1 max-md:gap-2"
+                    >
+                      <button
+                        onClick={() => router.push(`/canvas/${canvas.id}`)}
+                        className="min-w-0 text-left font-medium text-slate-900 hover:text-slate-600"
+                      >
+                        <span className="block truncate">{canvas.title}</span>
+                        <span className="mt-1 hidden text-xs font-normal text-slate-500 max-md:block">
+                          更新于 {formatTime(canvas.updated_at)}
+                        </span>
+                      </button>
+                      <div className="text-xs text-slate-500 max-md:hidden">{formatTime(canvas.created_at)}</div>
+                      <div className="text-xs text-slate-500 max-md:hidden">{formatTime(canvas.updated_at)}</div>
+                      <div className="flex justify-end gap-1 max-md:justify-start">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => router.push(`/canvas/${canvas.id}`)}
+                          title="打开"
+                          className="h-8 w-8 text-slate-500 hover:text-slate-950"
+                        >
+                          <ArrowUpRight className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDeleteCanvas(canvas.id, canvas.title)}
+                          title="删除"
+                          className="h-8 w-8 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </TabsContent>
+
+          <TabsContent value="dream-notes" className="mt-0">
+            <section className="grid gap-4 md:grid-cols-[1fr_360px] md:items-end">
+              <div>
+                <h2 className="text-xl font-semibold tracking-normal text-slate-950">梦幻笔记</h2>
+                <p className="mt-1 text-xs text-slate-500">手写、停笔、让纸面回应你。</p>
+              </div>
+
+              <div className="flex gap-2">
+                <Input
+                  value={newNoteTitle}
+                  onChange={(e) => setNewNoteTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleCreateNote();
+                  }}
+                  placeholder="新笔记名称，可留空"
+                  className="border-slate-200 bg-slate-100 shadow-none focus-visible:ring-slate-400"
+                />
+                <Button
+                  onClick={handleCreateNote}
+                  disabled={creatingNote}
+                  className="shrink-0 bg-slate-950 text-slate-50 hover:bg-slate-800"
+                >
+                  {creatingNote ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  创建
+                </Button>
+              </div>
+            </section>
+
+            <section className="mt-6 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+              <div className="grid grid-cols-[1fr_160px_160px_92px] border-b border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-medium text-slate-500 max-md:hidden">
+                <div>名称</div>
+                <div>创建时间</div>
+                <div>更新时间</div>
+                <div className="text-right">操作</div>
+              </div>
+
+              {notes.length === 0 ? (
+                <div className="px-6 py-16 text-center">
+                  <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-slate-500">
+                    <Sparkles className="h-5 w-5" />
+                  </div>
+                  <p className="mt-4 text-sm font-medium text-slate-800">还没有梦幻笔记</p>
+                  <p className="mt-1 text-xs text-slate-500">创建一本，用手写开始第一轮回应。</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {notes.map((note) => (
+                    <div
+                      key={note.id}
+                      className="grid grid-cols-[1fr_160px_160px_92px] items-center px-4 py-3 text-sm transition-colors hover:bg-slate-100 max-md:grid-cols-1 max-md:gap-2"
+                    >
+                      <button
+                        onClick={() => router.push(`/dream-notes/${note.id}`)}
+                        className="min-w-0 text-left font-medium text-slate-900 hover:text-slate-600"
+                      >
+                        <span className="block truncate">{note.title}</span>
+                        <span className="mt-1 block truncate text-xs font-normal text-slate-500">
+                          {note.memory || "等待第一段手写记忆"}
+                        </span>
+                      </button>
+                      <div className="text-xs text-slate-500 max-md:hidden">{formatTime(note.created_at)}</div>
+                      <div className="text-xs text-slate-500 max-md:hidden">{formatTime(note.updated_at)}</div>
+                      <div className="flex justify-end gap-1 max-md:justify-start">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => router.push(`/dream-notes/${note.id}`)}
+                          title="打开"
+                          className="h-8 w-8 text-slate-500 hover:text-slate-950"
+                        >
+                          <ArrowUpRight className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDeleteNote(note.id, note.title)}
+                          title="删除"
+                          className="h-8 w-8 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </TabsContent>
+        </Tabs>
       </main>
     </div>
   );

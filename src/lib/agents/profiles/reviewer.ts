@@ -3,6 +3,7 @@
 import { createAgentProfile } from "@/lib/dsl/factory";
 
 export const reviewerAgent = createAgentProfile({
+  id: "agent_reviewer",
   name: "审查助手",
   role: "reviewer",
   description: "检查生成产物的质量，给出通过/不通过 + 修改建议。",
@@ -50,7 +51,7 @@ export const reviewerAgent = createAgentProfile({
 
 如果是简单需求（如"画一个登录流程图"），只要语法正确、结构完整就通过，不要过度挑剔。`,
   outputSchemaId: "canvas_patch",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.3,
   maxContextTokens: 10000,
 });

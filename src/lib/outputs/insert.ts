@@ -15,12 +15,126 @@ import { OUTPUT_INSERT_STRATEGIES } from "@/lib/dsl/constants";
 import type { CanvasObject } from "@/lib/dsl/types";
 import { notFound } from "@/lib/api/response";
 
+type PatchShape = { kind: string; x: number; y: number; w: number; h: number; text?: string };
+
 export const insertSchema = z.object({
   strategy: z.enum(OUTPUT_INSERT_STRATEGIES).default("branch"),
   targetObjectId: z.string().optional(),
   targetRegionId: z.string().optional(),
   newRegionTitle: z.string().optional(),
 });
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function markdownToBasicHtml(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const html: string[] = [];
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      html.push("</ul>");
+      inList = false;
+    }
+  };
+
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (!line.trim()) {
+      closeList();
+      continue;
+    }
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (heading) {
+      closeList();
+      const level = heading[1].length;
+      html.push(`<h${level}>${escapeHtml(heading[2])}</h${level}>`);
+      continue;
+    }
+    const bullet = /^[-*]\s+(.+)$/.exec(line);
+    if (bullet) {
+      if (!inList) {
+        html.push("<ul>");
+        inList = true;
+      }
+      html.push(`<li>${escapeHtml(bullet[1])}</li>`);
+      continue;
+    }
+    closeList();
+    html.push(`<p>${escapeHtml(line)}</p>`);
+  }
+  closeList();
+  return html.join("");
+}
+
+function buildRichTextMarkdown(shapes: PatchShape[], fallback: string): string {
+  const textShapes = shapes
+    .filter((shape) => shape.text?.trim())
+    .slice()
+    .sort((a, b) => (a.y === b.y ? a.x - b.x : a.y - b.y));
+
+  if (textShapes.length === 0) return fallback;
+
+  return textShapes
+    .map((shape) => shape.text?.trim() ?? "")
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function getBoundingPosition(shapes: PatchShape[]) {
+  const usable = shapes.filter((shape) => shape.text?.trim());
+  if (usable.length === 0) return { x: 120, y: 120, width: 520, height: 360 };
+  const minX = Math.min(...usable.map((shape) => shape.x));
+  const minY = Math.min(...usable.map((shape) => shape.y));
+  const maxX = Math.max(...usable.map((shape) => shape.x + shape.w));
+  const maxY = Math.max(...usable.map((shape) => shape.y + shape.h));
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(460, maxX - minX),
+    height: Math.max(260, maxY - minY),
+  };
+}
+
+function parseMermaidStructure(mermaid: string) {
+  const nodes = new Map<string, { id: string; label: string; type?: string }>();
+  const edges: Array<{ from: string; to: string; label?: string }> = [];
+  const edgePattern = /([A-Za-z][\w-]*)(?:\[[^\]]+\]|\([^)]+\)|\{[^}]+\})?\s*-{1,2}(?:>|\|([^|]+)\|>)\s*([A-Za-z][\w-]*)(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\})?/g;
+  const nodePattern = /([A-Za-z][\w-]*)(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\})/g;
+
+  for (const line of mermaid.split(/\r?\n/)) {
+    let nodeMatch: RegExpExecArray | null;
+    while ((nodeMatch = nodePattern.exec(line))) {
+      const id = nodeMatch[1];
+      const label = nodeMatch[2] ?? nodeMatch[3] ?? nodeMatch[4] ?? id;
+      nodes.set(id, { id, label });
+    }
+
+    let edgeMatch: RegExpExecArray | null;
+    while ((edgeMatch = edgePattern.exec(line))) {
+      const from = edgeMatch[1];
+      const to = edgeMatch[3];
+      const label = edgeMatch[2]?.trim();
+      if (!nodes.has(from)) nodes.set(from, { id: from, label: from });
+      if (!nodes.has(to)) {
+        const toLabel = edgeMatch[4] ?? edgeMatch[5] ?? edgeMatch[6] ?? to;
+        nodes.set(to, { id: to, label: toLabel });
+      }
+      edges.push({ from, to, ...(label ? { label } : {}) });
+    }
+  }
+
+  return {
+    nodes: [...nodes.values()],
+    edges,
+  };
+}
 
 export async function insertOutputIntoCanvas(
   outputId: string,
@@ -81,7 +195,7 @@ export async function insertOutputIntoCanvas(
   // canvas_patch outputs: insert each shape as a separate object
   if (output.type === "canvas_patch") {
     const patchBody = output.content.body as {
-      shapes?: Array<{ kind: string; x: number; y: number; w: number; h: number; text?: string }>;
+      shapes?: PatchShape[];
       arrows?: Array<{ from: number; to: number; label?: string }>;
       image_prompt?: string;
       generated_image_url?: string;
@@ -128,16 +242,43 @@ export async function insertOutputIntoCanvas(
       createdObjectIds.push(imgRecord.id);
     }
 
-    for (const shape of shapes) {
-      // All shapes with text → text object (so it renders as editable text on canvas)
-      // Shapes without text → still text object with empty content (acts as a box)
-      const text = shape.text ?? "";
+    const textShapes = shapes.filter((shape) => shape.text?.trim());
+    if (textShapes.length > 0) {
+      const markdown = buildRichTextMarkdown(textShapes, output.content.markdown || output.content.summary);
+      const plainText = markdown.replace(/[#*_`>-]/g, "").trim();
+      const richTextObj = createObject({
+        canvasId: output.canvas_id,
+        type: "rich_text",
+        title: output.title || plainText.slice(0, 40) || "AI 文档",
+        position: getBoundingPosition(textShapes),
+        content: {
+          kind: "rich_text",
+          markdown,
+          html: markdownToBasicHtml(markdown),
+          plain_text: plainText,
+        },
+        metadata: {
+          created_by: "agent",
+          source_output_id: output.id,
+          source_agent_run_id: output.agent_run_id,
+          merged_text_shapes: textShapes.length,
+        },
+      });
+      const record = await createObjectRecord(richTextObj);
+      createdObjectIds.push(record.id);
+    }
+
+    for (const shape of shapes.filter((item) => !item.text?.trim())) {
       const obj = createObject({
         canvasId: output.canvas_id,
-        type: "text",
-        title: text.slice(0, 40) || (shape.kind === "text" ? "文本" : "图形"),
+        type: "shape",
+        title: shape.kind === "text" ? "文本" : "图形",
         position: { x: shape.x, y: shape.y, width: shape.w, height: shape.h },
-        content: { kind: "text", text, format: "plain" },
+        content: {
+          kind: "shape",
+          shape_type: shape.kind === "ellipse" ? "ellipse" : shape.kind === "line" ? "line" : "rect",
+          props: {},
+        },
         metadata: { created_by: "agent", source_output_id: output.id, source_agent_run_id: output.agent_run_id, shape_kind: shape.kind },
       });
       const record = await createObjectRecord(obj);
@@ -179,6 +320,7 @@ export async function insertOutputIntoCanvas(
   // diagram outputs: create a diagram object (mermaid_code stored, rendered client-side)
   if (output.type === "diagram") {
     const diagBody = output.content.body as { mermaid_code?: string; diagram_type?: string; summary?: string };
+    const structure = parseMermaidStructure(diagBody.mermaid_code ?? "");
     // Find a free position on the canvas
     const existing = canvas.objects.map((o) => o.position);
     const colWidth = 400;
@@ -209,6 +351,8 @@ export async function insertOutputIntoCanvas(
         mermaid_code: diagBody.mermaid_code ?? "",
         diagram_type: diagBody.diagram_type,
         summary: diagBody.summary,
+        nodes: structure.nodes,
+        edges: structure.edges,
       },
       metadata: {
         created_by: "agent",

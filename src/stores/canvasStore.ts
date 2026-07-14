@@ -67,6 +67,12 @@ interface CanvasState {
 
   // Agent run
   createRun: (input: { agentId: string; annotationId?: string; mode?: "text" | "diagram" | "image" }) => Promise<AgentRun>;
+  createScreenshotImageRun: (input: {
+    agentId: string;
+    prompt: string;
+    screenshotDataUrl: string;
+    bbox?: { x: number; y: number; width: number; height: number };
+  }) => Promise<AgentRun>;
   confirmRun: (runId: string, overrides?: { task?: string; goal?: string; constraints?: string[]; expected_output?: string[] }) => Promise<void>;
   cancelRun: (runId: string) => Promise<void>;
   refreshRun: (runId: string) => Promise<AgentRun>;
@@ -278,6 +284,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     return run;
   },
 
+  async createScreenshotImageRun(input) {
+    const canvas = get().canvas;
+    if (!canvas) throw new Error("No canvas loaded");
+    const run = await api.createScreenshotImageRun({
+      canvasId: canvas.id,
+      agentId: input.agentId,
+      prompt: input.prompt,
+      screenshotDataUrl: input.screenshotDataUrl,
+      bbox: input.bbox,
+    });
+    const freshCanvas = await api.getCanvas(canvas.id);
+    set({
+      canvas: freshCanvas,
+      activeRunId: run.id,
+    });
+    return run;
+  },
+
   async confirmRun(runId, overrides) {
     const updated = await api.confirmAgentRun(runId, overrides);
     set((s) => ({
@@ -347,11 +371,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   async confirmPlanRun(runId, planOverride) {
     // Call the execute-plan API to resume Generator + Reviewer
-    await fetch(`/api/agent-runs/${runId}/execute-plan`, {
+    const resp = await fetch(`/api/agent-runs/${runId}/execute-plan`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plan: planOverride ?? undefined }),
     });
+    const result = await resp.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+    if (!resp.ok || result?.ok === false) {
+      throw new Error(result?.error ?? `Execute plan failed: ${resp.status}`);
+    }
     // Immediately refresh to get the "executing" status
     await get().refreshRun(runId);
   },
@@ -403,8 +431,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       return { canvas: { ...s.canvas, agent_runs } };
     });
 
-    // If the run just transitioned (to awaiting_confirmation or done), reload full canvas to get output/objects
-    if (wasRunning && isDone && get().canvas) {
+    // Reload the full canvas when the run reached a terminal/waiting state AND
+    // either (a) it just transitioned from running, or (b) it's new to this
+    // client (e.g. image-edit returned a finished run synchronously). In both
+    // cases we need the fresh canvas to pick up the linked Output — without
+    // this, the confirm UI can't find the output by output_id.
+    if (isDone && (wasRunning || !prev) && get().canvas) {
       try {
         const freshCanvas = await api.getCanvas(get().canvas!.id);
         set({ canvas: freshCanvas });
@@ -438,18 +470,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   async insertOutput(outputId, strategy = "branch", targetObjectId) {
-    const result = await api.insertOutput(outputId, { strategy, targetObjectId });
-    set((s) => {
-      if (!s.canvas) return s;
-      return {
-        canvas: {
-          ...s.canvas,
-          objects: [...s.canvas.objects, result.object],
-          relations: [...s.canvas.relations, ...s.canvas.relations.filter((r) => result.relations.includes(r.id))],
-          outputs: s.canvas.outputs.map((o) => (o.id === outputId ? result.output : o)),
-        },
-      };
-    });
+    await api.insertOutput(outputId, { strategy, targetObjectId });
+    const canvasId = get().canvas?.id;
+    if (!canvasId) return;
+    const freshCanvas = await api.getCanvas(canvasId);
+    set({ canvas: freshCanvas });
   },
 
   async relayOutput(outputId, input) {

@@ -4,6 +4,7 @@
 import { createAgentProfile } from "@/lib/dsl/factory";
 
 export const generatorAgent = createAgentProfile({
+  id: "agent_generator",
   name: "生成助手",
   role: "generator",
   description: "按计划生成内容（流程图/图片/文本）。",
@@ -20,7 +21,7 @@ export const generatorAgent = createAgentProfile({
 2. 按 mode 选择输出格式：
    - diagram → 输出 mermaid_code
    - image → 输出 image_prompt（英文描述）
-   - text → 输出 shapes（text 形状数组）
+   - text → 输出 shapes，但长文本只输出一个主 text 形状，正文用 Markdown
 
 ## 输出格式
 
@@ -41,7 +42,7 @@ Mermaid 语法要点：
 
 ### text 模式
 - summary: 一句话说明
-- shapes: [{ kind: "text", x, y, w, h, text }]
+- shapes: [{ kind: "text", x, y, w, h, text }]，长文本不要逐行拆形状
 
 ## 通用要求
 
@@ -50,7 +51,7 @@ Mermaid 语法要点：
 - image_prompt 用英文，描述详细
 - 不要输出任何 JSON 之外的内容`,
   outputSchemaId: "diagram",
-  model: "gpt-5.5",
+  model: "gpt-5.4",
   temperature: 0.7,
   maxContextTokens: 10000,
 });

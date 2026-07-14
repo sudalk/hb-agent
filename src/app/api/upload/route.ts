@@ -4,16 +4,25 @@
 // The image dimensions are read via the `sharp` package.
 
 import { NextResponse, type NextRequest } from "next/server";
-import sharp from "sharp";
 import { storeFile } from "@/lib/storage/fileStorage";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { handler, badRequest } from "@/lib/api/response";
+import { unauthorized } from "@/lib/api/response";
+import { getSession } from "@/lib/auth/session";
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 export async function POST(req: NextRequest) {
   return handler(async () => {
-    const formData = await req.formData();
+    const user = await getSession();
+    if (!user) throw unauthorized("请先登录");
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      throw badRequest("Invalid upload form data (expected multipart/form-data)");
+    }
     const file = formData.get("file");
     if (!(file instanceof File)) {
       throw badRequest("No file uploaded (expected field 'file')");
@@ -28,10 +37,14 @@ export async function POST(req: NextRequest) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "png";
 
-    // Read dimensions
-    const metadata = await sharp(bytes).metadata();
-    const width = metadata.width ?? 0;
-    const height = metadata.height ?? 0;
+    let width = 0;
+    let height = 0;
+    if (!getCloudflareEnv()) {
+      const sharp = (await import("sharp")).default;
+      const metadata = await sharp(bytes).metadata();
+      width = metadata.width ?? 0;
+      height = metadata.height ?? 0;
+    }
 
     const stored = await storeFile(bytes, file.type, ext);
 

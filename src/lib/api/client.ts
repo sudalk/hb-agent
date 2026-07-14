@@ -122,6 +122,15 @@ export const api = {
   async createAgentRun(input: { canvasId: string; agentId: string; selectionId: string; annotationId?: string; mode?: "text" | "diagram" | "image" }): Promise<AgentRun> {
     return request<AgentRun>("/api/agent-runs", { method: "POST", body: JSON.stringify(input) });
   },
+  async createScreenshotImageRun(input: {
+    canvasId: string;
+    agentId: string;
+    prompt: string;
+    screenshotDataUrl: string;
+    bbox?: { x: number; y: number; width: number; height: number };
+  }): Promise<AgentRun> {
+    return request<AgentRun>("/api/agent-runs/screenshot-image", { method: "POST", body: JSON.stringify(input) });
+  },
   async getAgentRun(runId: string): Promise<AgentRun> {
     return request<AgentRun>(`/api/agent-runs/${runId}`);
   },
@@ -145,8 +154,8 @@ export const api = {
   async updateOutput(outputId: string, patch: { status?: Output["status"]; title?: string }): Promise<Output> {
     return request<Output>(`/api/outputs/${outputId}`, { method: "PATCH", body: JSON.stringify(patch) });
   },
-  async insertOutput(outputId: string, input: { strategy?: OutputInsertStrategy; targetObjectId?: string; targetRegionId?: string }): Promise<{ object: CanvasObject; relations: string[]; output: Output }> {
-    return request<{ object: CanvasObject; relations: string[]; output: Output }>(`/api/outputs/${outputId}/insert`, { method: "POST", body: JSON.stringify(input) });
+  async insertOutput(outputId: string, input: { strategy?: OutputInsertStrategy; targetObjectId?: string; targetRegionId?: string }): Promise<{ object: CanvasObject | null; relations: string[]; output: Output }> {
+    return request<{ object: CanvasObject | null; relations: string[]; output: Output }>(`/api/outputs/${outputId}/insert`, { method: "POST", body: JSON.stringify(input) });
   },
   async relayOutput(outputId: string, input: { agentId: string; text?: string }): Promise<{ annotation: Annotation; suggested_agent_id: string; next_step: string }> {
     return request<{ annotation: Annotation; suggested_agent_id: string; next_step: string }>(`/api/outputs/${outputId}/relay`, { method: "POST", body: JSON.stringify(input) });

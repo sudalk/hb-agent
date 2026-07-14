@@ -12,6 +12,8 @@ import { getAnnotationById } from "@/lib/db/repositories/annotationRepo";
 import { buildAgentContext } from "@/lib/context/builder";
 import { executeReplan } from "@/lib/agents/runner";
 import { handler, notFound, badRequest } from "@/lib/api/response";
+import { runInBackground } from "@/lib/cloudflare/env";
+import { assertCanvasOwner, requireUser } from "@/lib/auth/ownership";
 
 const inputSchema = z.object({
   feedback: z.string().default(""),
@@ -19,11 +21,13 @@ const inputSchema = z.object({
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: string }> }) {
   return handler(async () => {
+    const user = await requireUser();
     const { runId } = await ctx.params;
     const body = await req.json().then((v) => inputSchema.parse(v));
 
     const run = await getAgentRunById(runId);
     if (!run) throw notFound("AgentRun");
+    await assertCanvasOwner(run.canvas_id, user.id);
     if (run.status !== "awaiting_plan_confirmation") {
       throw badRequest(`Run status is ${run.status}, expected awaiting_plan_confirmation`);
     }
@@ -59,23 +63,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ runId: str
       plan: undefined,
     });
 
-    void executeReplan({
-      runId,
-      canvasId: run.canvas_id,
-      selectionId: run.selection_id,
-      agent,
-      ctx: builtCtx,
-      triggerAnnotation: annotation ?? undefined,
-      prevPlan,
-      feedback: body.feedback,
-    }).catch(async (err) => {
-      console.error("[replan] failed:", err);
-      await updateAgentRun(runId, {
-        status: "failed",
-        error: err instanceof Error ? err.message : String(err),
-        finishedAt: new Date().toISOString(),
-      });
-    });
+    runInBackground(
+      executeReplan({
+        runId,
+        canvasId: run.canvas_id,
+        selectionId: run.selection_id,
+        agent,
+        ctx: builtCtx,
+        triggerAnnotation: annotation ?? undefined,
+        prevPlan,
+        feedback: body.feedback,
+      }),
+      async (err) => {
+        console.error("[replan] failed:", err);
+        await updateAgentRun(runId, {
+          status: "failed",
+          error: err instanceof Error ? err.message : String(err),
+          finishedAt: new Date().toISOString(),
+        });
+      },
+    );
 
     return NextResponse.json({ ok: true, data: { status: "planning" } });
   });

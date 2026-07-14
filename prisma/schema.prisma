@@ -7,7 +7,8 @@
 // to PostgreSQL, these can be changed to `Json` with no behavior change.
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
@@ -16,15 +17,111 @@ datasource db {
 }
 
 // ────────────────────────────────────────────────────────────────
-// User — tenant (fake login, password always 123456)
+// User — tenant (email auth, name stores the normalized email)
 // ────────────────────────────────────────────────────────────────
 
 model User {
+  id            String         @id @default(cuid())
+  name          String         @unique
+  avatar        String?
+  createdAt     DateTime       @default(now())
+  canvases      Canvas[]
+  dreamNotes    DreamNote[]
+  operationLogs OperationLog[]
+}
+
+model EmailVerification {
+  id         String    @id @default(cuid())
+  email      String
+  codeHash   String
+  purpose    String    @default("login")
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, purpose])
+  @@index([expiresAt])
+}
+
+model EmailAllowlist {
   id        String   @id @default(cuid())
-  name      String   @unique
-  avatar    String?
+  email     String   @unique
+  note      String?
+  enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
-  canvases  Canvas[]
+  updatedAt DateTime @updatedAt
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model OperationLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  category     String
+  action       String
+  resourceType String?
+  resourceId   String?
+  status       String
+  durationMs   Int?
+  model        String?
+  intent       String?
+  errorCode    String?
+  errorMessage String?
+  metadata     String   @default("{}")
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([category, createdAt])
+  @@index([status, createdAt])
+  @@index([resourceType, resourceId])
+}
+
+// ────────────────────────────────────────────────────────────────
+// DreamNote — isolated enchanted handwritten note module
+// ────────────────────────────────────────────────────────────────
+
+model DreamNote {
+  id        String   @id @default(cuid())
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title     String
+  memory    String   @default("")
+  persona   String?
+  metadata  String   @default("{}") // JSON-encoded DreamNoteMetadata
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  turns DreamNoteTurn[]
+
+  @@index([ownerId])
+}
+
+model DreamNoteTurn {
+  id             String    @id @default(cuid())
+  noteId         String
+  note           DreamNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  inputImageUrl  String
+  transcription  String
+  language       String
+  intent         String
+  replyText      String?
+  drawPrompt     String?
+  outputImageUrl String?
+  status         String    @default("done")
+  error          String?
+  metadata       String    @default("{}") // JSON-encoded DreamNoteTurnMetadata
+  createdAt      DateTime  @default(now())
+
+  @@index([noteId])
+  @@index([intent])
+  @@index([status])
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -62,9 +159,9 @@ model CanvasObject {
   canvas    Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
   type      String
   title     String
-  content   String   // JSON-encoded ObjectContent
-  position  String   // JSON-encoded Position
-  style     String?  // JSON-encoded ObjectStyle
+  content   String // JSON-encoded ObjectContent
+  position  String // JSON-encoded Position
+  style     String? // JSON-encoded ObjectStyle
   metadata  String   @default("{}") // JSON-encoded ObjectMetadata
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -84,8 +181,8 @@ model Region {
   title           String
   memberObjectIds String   @default("[]") // JSON-encoded string[]
   memberRegionIds String   @default("[]") // JSON-encoded string[]
-  position        String   // JSON-encoded Position
-  style           String?  // JSON-encoded RegionStyle
+  position        String // JSON-encoded Position
+  style           String? // JSON-encoded RegionStyle
   metadata        String   @default("{}") // JSON-encoded RegionMetadata
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -122,19 +219,19 @@ model Relation {
 // ────────────────────────────────────────────────────────────────
 
 model Annotation {
-  id                   String   @id @default(cuid())
+  id                   String    @id @default(cuid())
   canvasId             String
-  canvas               Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
-  target               String   // JSON-encoded AnnotationTarget
-  intent               String   // JSON-encoded AnnotationIntent
-  status               String   @default("pending")
-  persistent           Boolean  @default(false)
-  createdBy            String   @default("user_local")
+  canvas               Canvas    @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  target               String // JSON-encoded AnnotationTarget
+  intent               String // JSON-encoded AnnotationIntent
+  status               String    @default("pending")
+  persistent           Boolean   @default(false)
+  createdBy            String    @default("user_local")
   resolvedByAgentRunId String?
   resolvedByAgentRun   AgentRun? @relation("ResolvedByAgentRun", fields: [resolvedByAgentRunId], references: [id], onDelete: SetNull)
-  metadata             String   @default("{}") // JSON-encoded
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  metadata             String    @default("{}") // JSON-encoded
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   @@index([canvasId])
   @@index([status])
@@ -193,24 +290,24 @@ model AgentProfile {
 // ────────────────────────────────────────────────────────────────
 
 model AgentRun {
-  id             String   @id @default(cuid())
+  id             String            @id @default(cuid())
   canvasId       String
-  canvas         Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  canvas         Canvas            @relation(fields: [canvasId], references: [id], onDelete: Cascade)
   agentId        String?
   selectionId    String
   selection      SelectionSnapshot @relation(fields: [selectionId], references: [id], onDelete: Restrict)
   annotationId   String?
-  understanding  String?  // JSON-encoded AgentUnderstanding
-  contextSummary String?  // JSON-encoded AgentContextSummary
-  status         String   @default("pending")
-  progress       String   @default("[]") // JSON-encoded RunProgressEntry[]
-  steps          String   @default("[]") // JSON-encoded RunStep[]
-  plan           String?  // JSON-encoded ExecutionPlan
+  understanding  String? // JSON-encoded AgentUnderstanding
+  contextSummary String? // JSON-encoded AgentContextSummary
+  status         String            @default("pending")
+  progress       String            @default("[]") // JSON-encoded RunProgressEntry[]
+  steps          String            @default("[]") // JSON-encoded RunStep[]
+  plan           String? // JSON-encoded ExecutionPlan
   error          String?
   startedAt      DateTime?
   finishedAt     DateTime?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
   agent               AgentProfile? @relation(fields: [agentId], references: [id], onDelete: SetNull)
   output              Output?       @relation
@@ -231,10 +328,10 @@ model Output {
   canvas             Canvas   @relation(fields: [canvasId], references: [id], onDelete: Cascade)
   agentRunId         String   @unique
   agentRun           AgentRun @relation(fields: [agentRunId], references: [id], onDelete: Restrict)
-  source             String   // JSON-encoded OutputSource
+  source             String // JSON-encoded OutputSource
   type               String
   title              String
-  content            String   // JSON-encoded OutputContent
+  content            String // JSON-encoded OutputContent
   status             String   @default("draft")
   parentOutputId     String?
   relationsGenerated String   @default("[]") // JSON-encoded string[]
