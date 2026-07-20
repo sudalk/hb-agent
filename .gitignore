@@ -33,6 +33,11 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# local handdraw renderer outputs
+tools/handdraw-local-renderer/runs/
+tools/handdraw-local-renderer/__pycache__/
+tools/handdraw-local-renderer/server.pid
+
 # tsbuildinfo
 *.tsbuildinfo
 next-env.d.ts.bak

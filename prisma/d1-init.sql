@@ -85,6 +85,27 @@ CREATE TABLE "DreamNoteTurn" (
 );
 
 -- CreateTable
+CREATE TABLE "ImageWorkshopJob" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "ownerId" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "mode" TEXT NOT NULL,
+    "prompt" TEXT NOT NULL,
+    "model" TEXT NOT NULL,
+    "size" TEXT NOT NULL,
+    "outputFormat" TEXT NOT NULL,
+    "watermark" BOOLEAN NOT NULL DEFAULT false,
+    "inputImageUrls" TEXT NOT NULL DEFAULT '[]',
+    "outputImageUrls" TEXT NOT NULL DEFAULT '[]',
+    "status" TEXT NOT NULL DEFAULT 'pending',
+    "error" TEXT,
+    "metadata" TEXT NOT NULL DEFAULT '{}',
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "ImageWorkshopJob_ownerId_fkey" FOREIGN KEY ("ownerId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
 CREATE TABLE "Canvas" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "title" TEXT NOT NULL,
@@ -247,6 +268,9 @@ CREATE INDEX "OperationLog_userId_createdAt_idx" ON "OperationLog"("userId", "cr
 CREATE INDEX "OperationLog_category_createdAt_idx" ON "OperationLog"("category", "createdAt");
 CREATE INDEX "OperationLog_status_createdAt_idx" ON "OperationLog"("status", "createdAt");
 CREATE INDEX "OperationLog_resourceType_resourceId_idx" ON "OperationLog"("resourceType", "resourceId");
+CREATE INDEX "ImageWorkshopJob_ownerId_updatedAt_idx" ON "ImageWorkshopJob"("ownerId", "updatedAt");
+CREATE INDEX "ImageWorkshopJob_mode_idx" ON "ImageWorkshopJob"("mode");
+CREATE INDEX "ImageWorkshopJob_status_idx" ON "ImageWorkshopJob"("status");
 
 -- SeedData
 INSERT OR IGNORE INTO "EmailAllowlist" ("id", "email", "note", "enabled")
@@ -256,7 +280,7 @@ VALUES ('admin_likuai2026_proton_me', 'likuai2026@proton.me', '管理员账号',
 INSERT OR IGNORE INTO "AppSetting" ("key", "value")
 VALUES
   ('default_chat_model', 'gpt-5.5'),
-  ('default_image_model', 'gpt-image-2'),
+  ('default_image_model', 'gpt-image-2,seedream-5-lite'),
   ('planner_model', 'gpt-5.4'),
   ('generator_model', 'gpt-5.4'),
   ('reviewer_model', 'gpt-5.4'),

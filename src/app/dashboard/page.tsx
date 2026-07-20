@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, BookOpenText, LayoutDashboard, Loader2, LogOut, Plus, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { ArrowUpRight, BookOpenText, Images, LayoutDashboard, Loader2, LogOut, Plus, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-type DashboardTab = "canvases" | "dream-notes";
+type DashboardTab = "canvases" | "dream-notes" | "image-workshop";
 
 interface CanvasCard {
   id: string;
@@ -20,6 +20,17 @@ interface DreamNoteCard {
   id: string;
   title: string;
   memory: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ImageWorkshopJobCard {
+  id: string;
+  title: string;
+  mode: string;
+  model: string;
+  status: string;
+  output_image_urls: string[];
   created_at: string;
   updated_at: string;
 }
@@ -43,6 +54,7 @@ function formatTime(value: string): string {
 function getInitialTab(): DashboardTab {
   if (typeof window === "undefined") return "canvases";
   const view = new URLSearchParams(window.location.search).get("view");
+  if (view === "image-workshop") return "image-workshop";
   return view === "dream-notes" ? "dream-notes" : "canvases";
 }
 
@@ -52,6 +64,7 @@ export default function DashboardPage() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [canvases, setCanvases] = useState<CanvasCard[]>([]);
   const [notes, setNotes] = useState<DreamNoteCard[]>([]);
+  const [imageJobs, setImageJobs] = useState<ImageWorkshopJobCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [creatingCanvas, setCreatingCanvas] = useState(false);
   const [creatingNote, setCreatingNote] = useState(false);
@@ -69,9 +82,10 @@ export default function DashboardPage() {
         }
         setUser(result.data);
 
-        const [canvasResp, notesResp] = await Promise.all([
+        const [canvasResp, notesResp, imageJobsResp] = await Promise.all([
           fetch("/api/canvases"),
           fetch("/api/dream-notes"),
+          fetch("/api/image-workshop/jobs"),
         ]);
         if (canvasResp.ok) {
           const listResult = await canvasResp.json();
@@ -80,6 +94,10 @@ export default function DashboardPage() {
         if (notesResp.ok) {
           const listResult = await notesResp.json();
           if (listResult.ok) setNotes(listResult.data);
+        }
+        if (imageJobsResp.ok) {
+          const listResult = await imageJobsResp.json();
+          if (listResult.ok) setImageJobs(listResult.data);
         }
       } finally {
         setLoading(false);
@@ -97,10 +115,15 @@ export default function DashboardPage() {
     return formatTime(notes[0].updated_at);
   }, [notes]);
 
+  const imageJobLastUpdated = useMemo(() => {
+    if (!imageJobs.length) return "暂无";
+    return formatTime(imageJobs[0].updated_at);
+  }, [imageJobs]);
+
   const changeTab = useCallback((value: string) => {
-    const next = value === "dream-notes" ? "dream-notes" : "canvases";
+    const next = value === "dream-notes" || value === "image-workshop" ? value : "canvases";
     setActiveTab(next);
-    const url = next === "dream-notes" ? "/dashboard?view=dream-notes" : "/dashboard";
+    const url = next === "canvases" ? "/dashboard" : `/dashboard?view=${next}`;
     window.history.replaceState(null, "", url);
   }, []);
 
@@ -148,6 +171,12 @@ export default function DashboardPage() {
     if (resp.ok) setNotes((prev) => prev.filter((note) => note.id !== id));
   };
 
+  const handleDeleteImageJob = async (id: string, title: string) => {
+    if (!confirm(`删除图作坊任务「${title}」？此操作不可恢复`)) return;
+    const resp = await fetch(`/api/image-workshop/jobs/${id}`, { method: "DELETE" });
+    if (resp.ok) setImageJobs((prev) => prev.filter((job) => job.id !== id));
+  };
+
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
@@ -172,7 +201,7 @@ export default function DashboardPage() {
             </div>
             <div>
               <h1 className="text-sm font-semibold tracking-normal">工作台</h1>
-              <p className="text-xs text-slate-500">管理画布和梦幻笔记</p>
+              <p className="text-xs text-slate-500">管理画布、梦幻笔记和图作坊</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -217,11 +246,20 @@ export default function DashboardPage() {
                 <BookOpenText className="h-3.5 w-3.5" />
                 梦幻笔记
               </TabsTrigger>
+              <TabsTrigger
+                value="image-workshop"
+                className="gap-2 data-[state=active]:bg-slate-50"
+              >
+                <Images className="h-3.5 w-3.5" />
+                图作坊
+              </TabsTrigger>
             </TabsList>
             <div className="text-xs text-slate-500">
               {activeTab === "canvases"
                 ? `画板 ${canvases.length} 个，最近更新 ${canvasLastUpdated}`
-                : `笔记 ${notes.length} 本，最近更新 ${noteLastUpdated}`}
+                : activeTab === "dream-notes"
+                  ? `笔记 ${notes.length} 本，最近更新 ${noteLastUpdated}`
+                  : `任务 ${imageJobs.length} 个，最近更新 ${imageJobLastUpdated}`}
             </div>
           </div>
 
@@ -390,6 +428,83 @@ export default function DashboardPage() {
                           variant="ghost"
                           size="icon"
                           onClick={() => handleDeleteNote(note.id, note.title)}
+                          title="删除"
+                          className="h-8 w-8 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </TabsContent>
+
+          <TabsContent value="image-workshop" className="mt-0">
+            <section className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+              <div>
+                <h2 className="text-xl font-semibold tracking-normal text-slate-950">图作坊</h2>
+                <p className="mt-1 text-xs text-slate-500">文生图、图片编辑、多图融合和组图生成。</p>
+              </div>
+
+              <Button
+                onClick={() => router.push("/image-workshop")}
+                className="shrink-0 bg-slate-950 text-slate-50 hover:bg-slate-800"
+              >
+                <Images className="h-4 w-4" />
+                进入图作坊
+              </Button>
+            </section>
+
+            <section className="mt-6 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+              <div className="grid grid-cols-[1fr_140px_160px_92px] border-b border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-medium text-slate-500 max-md:hidden">
+                <div>任务</div>
+                <div>状态</div>
+                <div>更新时间</div>
+                <div className="text-right">操作</div>
+              </div>
+
+              {imageJobs.length === 0 ? (
+                <div className="px-6 py-16 text-center">
+                  <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-slate-500">
+                    <Images className="h-5 w-5" />
+                  </div>
+                  <p className="mt-4 text-sm font-medium text-slate-800">还没有图作坊任务</p>
+                  <p className="mt-1 text-xs text-slate-500">进入图作坊，生成第一张 Seedream 图片。</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {imageJobs.map((job) => (
+                    <div
+                      key={job.id}
+                      className="grid grid-cols-[1fr_140px_160px_92px] items-center px-4 py-3 text-sm transition-colors hover:bg-slate-100 max-md:grid-cols-1 max-md:gap-2"
+                    >
+                      <button
+                        onClick={() => router.push("/image-workshop")}
+                        className="min-w-0 text-left font-medium text-slate-900 hover:text-slate-600"
+                      >
+                        <span className="block truncate">{job.title}</span>
+                        <span className="mt-1 block truncate text-xs font-normal text-slate-500">
+                          {job.output_image_urls.length} 张输出 · {job.model}
+                        </span>
+                      </button>
+                      <div className="text-xs text-slate-500 max-md:hidden">{job.status}</div>
+                      <div className="text-xs text-slate-500 max-md:hidden">{formatTime(job.updated_at)}</div>
+                      <div className="flex justify-end gap-1 max-md:justify-start">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => router.push("/image-workshop")}
+                          title="打开"
+                          className="h-8 w-8 text-slate-500 hover:text-slate-950"
+                        >
+                          <ArrowUpRight className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDeleteImageJob(job.id, job.title)}
                           title="删除"
                           className="h-8 w-8 text-slate-400 hover:text-red-600"
                         >

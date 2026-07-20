@@ -23,6 +23,9 @@ import { generateObject, generateText, type CoreMessage } from "ai";
 import { z } from "zod";
 import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { getDefaultChatModelSetting, getDefaultImageModelSetting } from "@/lib/db/repositories/appSettingRepo";
+import { getSeedreamModel } from "@/lib/image-workshop/models";
+import { generateSeedreamImages } from "@/lib/image-workshop/seedream";
+import type { ImageWorkshopMode, SeedreamModelId } from "@/lib/image-workshop/types";
 
 // ────────────────────────────────────────────────────────────────
 // Config
@@ -186,7 +189,7 @@ export function llmStubMode(): boolean {
 }
 
 export function llmImageStubMode(): boolean {
-  return getImageApiKeys().length === 0;
+  return getImageApiKeys().length === 0 && !hasArkApiKey();
 }
 
 export function getDefaultChatModel(): string {
@@ -207,6 +210,14 @@ async function getConfiguredChatModel(): Promise<string> {
 
 async function getConfiguredImageModel(): Promise<string> {
   return getDefaultImageModelSetting().catch(() => DEFAULT_IMAGE_MODEL);
+}
+
+function hasArkApiKey(): boolean {
+  return Boolean(
+    envValue("ARK_API_KEY") ||
+    envValue("VOLCENGINE_ARK_API_KEY") ||
+    envValue("SEEDREAM_API_KEY"),
+  );
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -471,19 +482,67 @@ export interface GeneratedImage {
   size: string;
 }
 
-export async function llmGenerateImage(
-  params: GenerateImageParams,
-): Promise<GeneratedImage[]> {
-  if (llmImageStubMode()) {
-    return [{
-      url: "https://placehold.co/1024x1024/png?text=stub+image",
-      revisedPrompt: params.prompt,
-      size: params.size ?? "1024x1024",
-    }];
-  }
+const SEEDREAM_ALIASES: Record<string, SeedreamModelId> = {
+  "seedream-5-lite": "doubao-seedream-5-0-260128",
+  "seedream-5.0-lite": "doubao-seedream-5-0-260128",
+  "seedream-4.5": "doubao-seedream-4-5-251128",
+  "seedream-4-5": "doubao-seedream-4-5-251128",
+  "seedream-4.0": "doubao-seedream-4-0-250828",
+  "seedream-4-0": "doubao-seedream-4-0-250828",
+  "doubao-seedream-5-0-260128": "doubao-seedream-5-0-260128",
+  "doubao-seedream-4-5-251128": "doubao-seedream-4-5-251128",
+  "doubao-seedream-4-0-250828": "doubao-seedream-4-0-250828",
+};
 
+function splitImageModelPreference(value: string): string[] {
+  return value
+    .split(/[|,;]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function asSeedreamModel(value: string): SeedreamModelId | null {
+  return SEEDREAM_ALIASES[value.trim().toLowerCase()] ?? null;
+}
+
+function seedreamSize(model: SeedreamModelId, requested?: string): string {
+  const supported = getSeedreamModel(model).sizes;
+  if (requested && supported.includes(requested)) return requested;
+  return supported[0];
+}
+
+async function llmGenerateImageWithSeedream(
+  params: GenerateImageParams,
+  model: SeedreamModelId,
+): Promise<GeneratedImage[]> {
+  const count = Math.max(1, Math.min(params.n ?? 1, 10));
+  const mode: ImageWorkshopMode = count > 1 ? "image_series" : "text_to_image";
+  const result = await generateSeedreamImages({
+    ownerId: "system",
+    title: "Image generation",
+    mode,
+    prompt: params.prompt,
+    model,
+    size: seedreamSize(model, params.size),
+    outputFormat: getSeedreamModel(model).outputFormats.includes("png") ? "png" : "jpeg",
+    watermark: false,
+    inputImageUrls: [],
+    maxImages: count,
+    optimizeMode: "standard",
+  });
+  return result.storedUrls.map((url, index) => ({
+    url,
+    revisedPrompt: params.prompt,
+    size: result.remoteSizes[index] ?? seedreamSize(model, params.size),
+  }));
+}
+
+async function llmGenerateImageWithRelay(
+  params: GenerateImageParams,
+  model: string,
+): Promise<GeneratedImage[]> {
   const body = {
-    model: params.model ?? (await getConfiguredImageModel()),
+    model,
     prompt: params.prompt,
     n: params.n ?? 1,
     size: params.size ?? "1024x1024",
@@ -546,6 +605,40 @@ export async function llmGenerateImage(
     if (results.length === 0) throw new Error("Image API returned no usable images");
     return results;
   }, "image");
+}
+
+export async function llmGenerateImage(
+  params: GenerateImageParams,
+): Promise<GeneratedImage[]> {
+  const configuredModel = params.model ?? (await getConfiguredImageModel());
+  const candidates = splitImageModelPreference(configuredModel);
+  const preferences = candidates.length > 0 ? candidates : [DEFAULT_IMAGE_MODEL];
+  if (
+    getImageApiKeys().length === 0 &&
+    !preferences.some((candidate) => asSeedreamModel(candidate) && hasArkApiKey())
+  ) {
+    return [{
+      url: "https://placehold.co/1024x1024/png?text=stub+image",
+      revisedPrompt: params.prompt,
+      size: params.size ?? "1024x1024",
+    }];
+  }
+
+  let lastErr: unknown;
+  for (const candidate of preferences) {
+    const seedreamModel = asSeedreamModel(candidate);
+    try {
+      if (seedreamModel) {
+        return await llmGenerateImageWithSeedream(params, seedreamModel);
+      }
+      return await llmGenerateImageWithRelay(params, candidate);
+    } catch (err) {
+      lastErr = err;
+      console.warn("[image] generation candidate failed:", candidate, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  throw lastErr ?? new Error("Image generation failed");
 }
 
 // ────────────────────────────────────────────────────────────────

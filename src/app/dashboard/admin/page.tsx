@@ -128,7 +128,7 @@ const NAV_ITEMS: Array<{ id: AdminView; label: string; description: string; icon
 
 const MODEL_SETTING_LABELS: Record<ModelSettingKey, { label: string; description: string }> = {
   default_chat_model: { label: "默认聊天模型", description: "普通文本任务和通用回复" },
-  default_image_model: { label: "图片模型", description: "文生图与图生图任务" },
+  default_image_model: { label: "图片模型", description: "支持逗号分隔 fallback，如 gpt-image-2,seedream-5-lite" },
   planner_model: { label: "Planner 模型", description: "分析需求并拆解计划" },
   generator_model: { label: "Generator 模型", description: "生成文本、流程图和图片提示词" },
   reviewer_model: { label: "Reviewer 模型", description: "检查生成结果质量" },
@@ -174,6 +174,22 @@ function toEditable(entry: AllowlistEntry): EditableEntry {
 
 function toEditableModel(setting: ModelSettingRow): EditableModelSetting {
   return { ...setting, draftValue: setting.value };
+}
+
+function isModelSettingRow(value: unknown): value is ModelSettingRow {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Partial<ModelSettingRow>;
+  return typeof row.key === "string" && typeof row.value === "string" && typeof row.updatedAt === "string";
+}
+
+function extractModelSettings(payload: unknown): ModelSettingRow[] {
+  const direct = (payload as { settings?: unknown })?.settings;
+  const nested = (payload as { data?: { settings?: unknown } })?.data?.settings;
+  const settings = Array.isArray(direct) ? direct : Array.isArray(nested) ? nested : null;
+  if (!settings || !settings.every(isModelSettingRow)) {
+    throw new Error("模型配置响应格式异常");
+  }
+  return settings;
 }
 
 function formatTime(value: string): string {
@@ -346,7 +362,7 @@ export default function AdminPage() {
       if (handleAuthResponse(resp.status)) return;
       const result = await resp.json();
       if (!result.ok) throw new Error(result?.error?.message ?? "模型配置加载失败");
-      setModelSettings(result.data.settings.map(toEditableModel));
+      setModelSettings(extractModelSettings(result.data).map(toEditableModel));
     } catch (err) {
       setError(err instanceof Error ? err.message : "模型配置加载失败");
     } finally {
@@ -428,7 +444,7 @@ export default function AdminPage() {
       });
       const result = await resp.json();
       if (!result.ok) throw new Error(result?.error?.message ?? "模型配置保存失败");
-      setModelSettings(result.data.settings.map(toEditableModel));
+      setModelSettings(extractModelSettings(result.data).map(toEditableModel));
       setMessage("模型配置已保存，新任务会使用最新设置");
     } catch (err) {
       setError(err instanceof Error ? err.message : "模型配置保存失败");

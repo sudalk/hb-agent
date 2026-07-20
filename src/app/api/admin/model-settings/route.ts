@@ -34,7 +34,7 @@ export async function PATCH(req: NextRequest) {
   return handler(async () => {
     const user = await requireAdmin();
     const body = await parseBody(req, modelSettingsSchema);
-    const settings = await updateModelSettings(body);
+    await updateModelSettings(body);
     runInBackground(recordOperation({
       userId: user.id,
       category: "admin",
@@ -43,6 +43,6 @@ export async function PATCH(req: NextRequest) {
       status: "success",
       metadata: { changedKeys: Object.keys(body) },
     }));
-    return { settings };
+    return { settings: await listModelSettingRows() };
   });
 }

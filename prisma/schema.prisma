@@ -27,6 +27,7 @@ model User {
   createdAt     DateTime       @default(now())
   canvases      Canvas[]
   dreamNotes    DreamNote[]
+  imageWorkshopJobs ImageWorkshopJob[]
   operationLogs OperationLog[]
 }
 
@@ -121,6 +122,34 @@ model DreamNoteTurn {
 
   @@index([noteId])
   @@index([intent])
+  @@index([status])
+}
+
+// ────────────────────────────────────────────────────────────────
+// ImageWorkshop — Seedream-backed image generation workbench
+// ────────────────────────────────────────────────────────────────
+
+model ImageWorkshopJob {
+  id              String   @id @default(cuid())
+  ownerId         String
+  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title           String
+  mode            String
+  prompt          String
+  model           String
+  size            String
+  outputFormat    String
+  watermark       Boolean  @default(false)
+  inputImageUrls  String   @default("[]")
+  outputImageUrls String   @default("[]")
+  status          String   @default("pending")
+  error           String?
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([ownerId, updatedAt])
+  @@index([mode])
   @@index([status])
 }
 
