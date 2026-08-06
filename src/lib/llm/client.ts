@@ -19,7 +19,7 @@
 // image key return a placeholder URL.
 
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateObject, generateText, type CoreMessage } from "ai";
+import { generateText, type CoreMessage } from "ai";
 import { z } from "zod";
 import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { getDefaultChatModelSetting, getDefaultImageModelSetting } from "@/lib/db/repositories/appSettingRepo";
@@ -265,74 +265,60 @@ export async function llmGenerateObject<T>(
   const model = resolveChatModel(params.model ?? (await getConfiguredChatModel()));
   const schema = params.schema;
 
-    // Try generateObject with mode: "json" first — relay APIs (like inroi.shop)
-  // often don't support function-calling / tool mode, so we use json mode
-  // which relies on response_format: { type: "json_object" } + a schema
-  // description in the prompt.
-  try {
-    const result = await generateObject({
-      model,
-      system: params.system,
-      messages: params.messages,
-      schema,
-      temperature: params.temperature ?? 0.7,
-      maxRetries: 2,
-      mode: "json",
-      abortSignal: getTimeoutSignal(),
-    });
-    return { object: result.object, raw: JSON.stringify(result.object) };
-  } catch (err) {
-    // Fallback: use generateText with a "return JSON only" instruction,
-    // then parse the response manually. This works with any OpenAI-compatible
-    // API, even those without structured output support.
-    console.warn("[llm] generateObject failed, falling back to generateText:", err instanceof Error ? err.message : String(err));
+  // NOTE: We deliberately do NOT use AI SDK's `generateObject({ mode: "json" })`.
+  // It sends `response_format: { type: "json_schema", strict: true, schema: <draft-07> }`,
+  // which many relay/proxy APIs (e.g. www.inroi.shop) don't implement — the
+  // request then hangs until the timeout instead of returning an error. The
+  // fallback path (`generateText` + manual JSON parse) uses plain chat
+  // completions, which works on every OpenAI-compatible endpoint and is also
+  // measurably faster here (~10s vs >120s stuck + timeout).
+  const jsonSchema = zodToJsonSchemaSafe(schema);
+  const schemaStr = JSON.stringify(jsonSchema, null, 2);
 
-    // Convert Zod schema to JSON Schema for the prompt
-    const jsonSchema = zodToJsonSchemaSafe(schema);
-    const schemaStr = JSON.stringify(jsonSchema, null, 2);
-
-    // Add a "return JSON" instruction to the last user message
-    const messagesWithInstruction: CoreMessage[] = params.messages.map((m, i) => {
-      if (i === params.messages.length - 1 && m.role === "user") {
-        const content = typeof m.content === "string"
-          ? m.content
-          : Array.isArray(m.content)
-            ? m.content.map((c: { type: string; text?: string }) => c.type === "text" ? c.text ?? "" : "").join("")
-            : "";
-        return {
-          role: "user" as const,
-          content: content + "\n\n# 输出要求\n你必须返回符合以下 JSON Schema 的纯 JSON（不要 markdown 代码块，不要解释，只返回 JSON）：\n\n" + schemaStr,
-        };
-      }
-      return m;
-    });
-
-    const textResult = await generateText({
-      model,
-      system: params.system + "\n\n你必须且只能返回符合 JSON Schema 的 JSON 对象，不要包含任何其他文字。",
-      messages: messagesWithInstruction,
-      temperature: params.temperature ?? 0.7,
-      maxRetries: 2,
-      abortSignal: getTimeoutSignal(),
-    });
-
-    const text = textResult.text.trim();
-    // Extract JSON from the response (handles ```json ... ``` wrapping)
-    const jsonStr = extractJson(text);
-    if (!jsonStr) {
-      throw new Error(`LLM response is not valid JSON: ${text.slice(0, 200)}`);
+  // Append a "return JSON only" instruction to the last user message.
+  const messagesWithInstruction: CoreMessage[] = params.messages.map((m, i) => {
+    if (i === params.messages.length - 1 && m.role === "user") {
+      const content = typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content)
+          ? m.content.map((c: { type: string; text?: string }) => c.type === "text" ? c.text ?? "" : "").join("")
+          : "";
+      return {
+        role: "user" as const,
+        content: content + "\n\n# 输出要求\n你必须返回符合以下 JSON Schema 的纯 JSON（不要 markdown 代码块，不要解释，只返回 JSON）：\n\n" + schemaStr,
+      };
     }
+    return m;
+  });
 
-    const parsed = JSON.parse(jsonStr);
-    // Validate with Zod (use .catch to be lenient)
-    const validated = schema.safeParse(parsed);
-    if (validated.success) {
-      return { object: validated.data, raw: text };
-    }
-    // If Zod validation fails, return the raw parsed object (best-effort)
-    console.warn("[llm] Zod validation failed in fallback, returning raw object:", validated.error.issues.slice(0, 3));
-    return { object: parsed as T, raw: text };
+  // maxRetries: 0 — we let withKeyRotation handle retries across keys. AI SDK's
+  // internal retry would otherwise stack on top of key rotation and amplify
+  // the wall-clock time on transient errors.
+  const textResult = await generateText({
+    model,
+    system: params.system + "\n\n你必须且只能返回符合 JSON Schema 的 JSON 对象，不要包含任何其他文字。",
+    messages: messagesWithInstruction,
+    temperature: params.temperature ?? 0.7,
+    maxRetries: 0,
+    abortSignal: getTimeoutSignal(),
+  });
+
+  const text = textResult.text.trim();
+  // Extract JSON from the response (handles ```json ... ``` wrapping)
+  const jsonStr = extractJson(text);
+  if (!jsonStr) {
+    throw new Error(`LLM response is not valid JSON: ${text.slice(0, 200)}`);
   }
+
+  const parsed = JSON.parse(jsonStr);
+  // Validate with Zod (use safeParse to be lenient on minor schema drift)
+  const validated = schema.safeParse(parsed);
+  if (validated.success) {
+    return { object: validated.data, raw: text };
+  }
+  // If Zod validation fails, return the raw parsed object (best-effort)
+  console.warn("[llm] Zod validation failed, returning raw object:", validated.error.issues.slice(0, 3));
+  return { object: parsed as T, raw: text };
 }
 
 /** Extract the first JSON object from a text that may contain markdown fences. */
@@ -665,9 +651,18 @@ export async function llmEditImage(
     }];
   }
 
-  const model = params.model ?? (await getConfiguredImageModel());
+  // The configured image model may be a comma-separated fallback list
+  // (e.g. "gpt-image-2,seedream-5-lite"). The /images/edits endpoint only
+  // accepts a single model name per call, so we split the preference list
+  // and try each candidate until one works. Seedream models route through
+  // a different path (see llmGenerateImageWithSeedream); for image edits we
+  // only try the relay candidates here.
+  const configuredModel = params.model ?? (await getConfiguredImageModel());
+  const candidates = splitImageModelPreference(configuredModel);
+  const relayCandidates = candidates.filter((c) => !asSeedreamModel(c));
+  const tryList = relayCandidates.length > 0 ? relayCandidates : [DEFAULT_IMAGE_MODEL];
 
-  const buildBody = (apiKey: string) => {
+  const buildBody = (model: string, apiKey: string) => {
     const formData = new FormData();
     formData.append("model", model);
     formData.append("prompt", params.prompt);
@@ -684,54 +679,63 @@ export async function llmEditImage(
     return formData;
   };
 
-  return withKeyRotation(nextImageKey, async (apiKey) => {
-    const res = await fetch(`${RELAY_BASE_URL}/images/edits`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: buildBody(apiKey),
-      signal: getImageTimeoutSignal(),
-    });
+  let lastErr: unknown;
+  for (const candidateModel of tryList) {
+    try {
+      return await withKeyRotation(nextImageKey, async (apiKey) => {
+        const res = await fetch(`${RELAY_BASE_URL}/images/edits`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: buildBody(candidateModel, apiKey),
+          signal: getImageTimeoutSignal(),
+        });
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`Image edit API HTTP ${res.status}: ${text.slice(0, 300)}`);
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          throw new Error(`Image edit API HTTP ${res.status}: ${text.slice(0, 300)}`);
+        }
+
+        const json = (await res.json()) as {
+          data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
+          error?: { message: string };
+        };
+
+        if (json.error) throw new Error(`Image edit API error: ${json.error.message}`);
+        if (!json.data || json.data.length === 0) throw new Error("Image edit API returned no data");
+
+        const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
+          storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
+          storeFileFromUrl: (url: string) => Promise<{ url: string }>;
+        };
+
+        const results: GeneratedImage[] = [];
+        for (const item of json.data) {
+          let localUrl: string;
+          if (item.b64_json) {
+            const stored = await storeFileFromBase64(item.b64_json, "image/png");
+            localUrl = stored.url;
+          } else if (item.url) {
+            const stored = await storeFileFromUrl(item.url);
+            localUrl = stored.url;
+          } else {
+            continue;
+          }
+          results.push({
+            url: localUrl,
+            remoteUrl: item.url,
+            revisedPrompt: item.revised_prompt,
+            size: params.size ?? "1024x1024",
+          });
+        }
+        if (results.length === 0) throw new Error("Image edit API returned no usable images");
+        return results;
+      }, "image");
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[image-edit] candidate "${candidateModel}" failed:`, err instanceof Error ? err.message : String(err));
     }
-
-    const json = (await res.json()) as {
-      data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }>;
-      error?: { message: string };
-    };
-
-    if (json.error) throw new Error(`Image edit API error: ${json.error.message}`);
-    if (!json.data || json.data.length === 0) throw new Error("Image edit API returned no data");
-
-    const { storeFileFromBase64, storeFileFromUrl } = require("@/lib/storage/fileStorage") as {
-      storeFileFromBase64: (b64: string, mime: string) => Promise<{ url: string }>;
-      storeFileFromUrl: (url: string) => Promise<{ url: string }>;
-    };
-
-    const results: GeneratedImage[] = [];
-    for (const item of json.data) {
-      let localUrl: string;
-      if (item.b64_json) {
-        const stored = await storeFileFromBase64(item.b64_json, "image/png");
-        localUrl = stored.url;
-      } else if (item.url) {
-        const stored = await storeFileFromUrl(item.url);
-        localUrl = stored.url;
-      } else {
-        continue;
-      }
-      results.push({
-        url: localUrl,
-        remoteUrl: item.url,
-        revisedPrompt: item.revised_prompt,
-        size: params.size ?? "1024x1024",
-      });
-    }
-    if (results.length === 0) throw new Error("Image edit API returned no usable images");
-    return results;
-  }, "image");
+  }
+  throw lastErr ?? new Error("Image edit failed: all candidates exhausted");
 }
 
 // ────────────────────────────────────────────────────────────────
