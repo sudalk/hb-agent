@@ -287,11 +287,11 @@ export default function DashboardPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => router.push("/trends")}
+              onClick={() => router.push("/discover")}
               className="glow-button border-cyan-400/30 bg-cyan-400/10 text-cyan-200 hover:text-cyan-100"
             >
               <Flame className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">热点雷达</span>
+              <span className="hidden sm:inline">发现中心</span>
             </Button>
 
             <button
@@ -415,16 +415,16 @@ export default function DashboardPage() {
           </button>
           <button
             type="button"
-            onClick={() => router.push("/trends")}
+            onClick={() => router.push("/discover")}
             className="group rounded-2xl border border-amber-300/35 bg-[linear-gradient(135deg,rgba(15,23,42,0.94),rgba(69,26,3,0.90))] p-5 text-left text-white shadow-[0_24px_70px_-40px_rgba(245,158,11,0.7)] transition-transform hover:-translate-y-0.5"
           >
             <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.28em] text-amber-200">
               <Flame className="h-3.5 w-3.5" />
               Trend Radar
             </div>
-            <h2 className="mt-4 text-lg font-semibold tracking-tight">热点雷达</h2>
+            <h2 className="mt-4 text-lg font-semibold tracking-tight">发现中心</h2>
             <p className="mt-2 text-sm leading-6 text-amber-50/75">
-              快速扫描趋势流，深度研究留给 Agent。
+              按平台查看实时热点，并直接执行关键词搜索。
             </p>
           </button>
         </section>

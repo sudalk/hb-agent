@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 
-type AdminView = "overview" | "operations" | "models" | "access" | "trend-engine";
+type AdminView = "overview" | "operations" | "models" | "access" | "discover-engine";
 type OperationPeriod = "24h" | "7d" | "30d";
 type OperationStatusFilter = "all" | "success" | "failed";
 type OperationCategoryFilter = "all" | "dream_notes" | "image" | "admin";
@@ -125,7 +125,7 @@ const NAV_ITEMS: Array<{ id: AdminView; label: string; description: string; icon
   { id: "operations", label: "操作记录", description: "执行链路与错误", icon: ScrollText },
   { id: "models", label: "模型配置", description: "运行时模型选择", icon: Cpu },
   { id: "access", label: "登录权限", description: "邮箱白名单", icon: ShieldCheck },
-  { id: "trend-engine", label: "热点引擎", description: "last30days 数据源", icon: Flame },
+  { id: "discover-engine", label: "发现引擎", description: "ScrapeCreators 数据源", icon: Flame },
 ];
 
 const MODEL_SETTING_LABELS: Record<ModelSettingKey, { label: string; description: string }> = {
@@ -316,6 +316,12 @@ export default function AdminPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "discover-engine") {
+      setView("discover-engine");
+    }
+  }, []);
+
   const enabledCount = useMemo(() => entries.filter((entry) => entry.enabled).length, [entries]);
   const currentNav = NAV_ITEMS.find((item) => item.id === view) ?? NAV_ITEMS[0];
 
@@ -389,16 +395,16 @@ export default function AdminPage() {
     setTrendLoading(true);
     setError("");
     try {
-      const resp = await fetch("/api/admin/trend-engine", { cache: "no-store" });
+      const resp = await fetch("/api/admin/discover-engine", { cache: "no-store" });
       if (handleAuthResponse(resp.status)) return;
       const result = await resp.json();
-      if (!result.ok) throw new Error(result?.error?.message ?? "热点引擎配置加载失败");
+      if (!result.ok) throw new Error(result?.error?.message ?? "发现引擎配置加载失败");
       setTrendSettings(result.data.settings.map((setting: {
         key: string; label: string; description: string; group: string;
         secret: boolean; placeholder: string; configured: boolean; display: string;
       }) => ({ ...setting, draftValue: "" })));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "热点引擎配置加载失败");
+      setError(err instanceof Error ? err.message : "发现引擎配置加载失败");
     } finally {
       setTrendLoading(false);
     }
@@ -431,7 +437,7 @@ export default function AdminPage() {
     if (view === "overview" || view === "operations") void loadOperations();
     if (view === "models") void loadModelSettings();
     if (view === "access") void loadEntries();
-    if (view === "trend-engine") void loadTrendSettings();
+    if (view === "discover-engine") void loadTrendSettings();
   };
 
   const patchEntry = (id: string, patch: Partial<EditableEntry>) => {
@@ -502,20 +508,20 @@ export default function AdminPage() {
           .filter((setting) => setting.draftValue.trim() !== "")
           .map((setting) => [setting.key, setting.draftValue.trim()]),
       );
-      const resp = await fetch("/api/admin/trend-engine", {
+      const resp = await fetch("/api/admin/discover-engine", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       const result = await resp.json();
-      if (!result.ok) throw new Error(result?.error?.message ?? "热点引擎配置保存失败");
+      if (!result.ok) throw new Error(result?.error?.message ?? "发现引擎配置保存失败");
       setTrendSettings(result.data.settings.map((setting: {
         key: string; label: string; description: string; group: string;
         secret: boolean; placeholder: string; configured: boolean; display: string;
       }) => ({ ...setting, draftValue: "" })));
-      setMessage("热点引擎配置已保存，下次研究立即生效");
+      setMessage("发现引擎配置已保存，刷新发现页立即生效");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "热点引擎配置保存失败");
+      setError(err instanceof Error ? err.message : "发现引擎配置保存失败");
     } finally {
       setTrendSaving(false);
     }
@@ -776,18 +782,15 @@ export default function AdminPage() {
   );
 
   const TREND_SETTING_GROUPS: Array<{ id: string; label: string; hint: string }> = [
-    { id: "x", label: "X / Twitter", hint: "至少配置一种即可搜索 X" },
-    { id: "social", label: "社交媒体", hint: "ScrapeCreators 一个 key 解锁多个平台" },
-    { id: "search", label: "搜索与推理", hint: "增强 Web 搜索和深度研究" },
-    { id: "engine", label: "引擎参数", hint: "本地 last30days 项目路径与运行行为" },
+    { id: "provider", label: "ScrapeCreators", hint: "发现模块唯一数据源" },
   ];
 
   const renderTrendEngine = () => (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted-foreground">last30days 多源数据引擎</p>
-          <h2 className="mt-1 text-2xl font-semibold text-foreground">热点引擎</h2>
+          <p className="text-xs text-muted-foreground">ScrapeCreators 实时数据引擎</p>
+          <h2 className="mt-1 text-2xl font-semibold text-foreground">发现引擎</h2>
         </div>
         <Button onClick={handleSaveTrendSettings} disabled={trendSaving}>
           {trendSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}保存配置
@@ -795,8 +798,8 @@ export default function AdminPage() {
       </div>
 
       <p className="mt-3 max-w-2xl text-xs leading-5 text-muted-foreground">
-        Reddit、Hacker News、Polymarket、GitHub 免费可用。配置以下密钥可解锁 X、TikTok、Instagram 等更多数据源；
-        密钥保存在本地数据库，只在执行研究时注入引擎进程，前端只显示掩码。
+        配置后可在发现中心实时获取 TikTok、YouTube、Reddit、Instagram、Pinterest 与 Google 搜索结果。
+        密钥保存在数据库中，前端只显示掩码；旧热点雷达的 X、免费源与本地 Agent 能力已移除。
       </p>
 
       {trendLoading ? (
@@ -910,7 +913,7 @@ export default function AdminPage() {
             {view === "operations" && renderOperations()}
             {view === "models" && renderModels()}
             {view === "access" && renderAccess()}
-            {view === "trend-engine" && renderTrendEngine()}
+            {view === "discover-engine" && renderTrendEngine()}
           </main>
         </div>
       </div>

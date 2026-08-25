@@ -1,4 +1,3 @@
-// GET/PATCH /api/admin/trend-engine — administrator-only last30days engine configuration.
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { isAdminEmail } from "@/lib/auth/admin";
@@ -7,27 +6,27 @@ import { forbidden, handler, parseBody, unauthorized } from "@/lib/api/response"
 import { runInBackground } from "@/lib/cloudflare/env";
 import { recordOperation } from "@/lib/db/repositories/operationLogRepo";
 import {
-  TREND_ENGINE_SETTING_META,
-  getTrendEngineSettings,
+  DISCOVER_ENGINE_SETTING_META,
+  getDiscoverEngineSettings,
   maskSecret,
-  updateTrendEngineSettings,
-} from "@/lib/trends/settings";
+  updateDiscoverEngineSettings,
+} from "@/lib/discover/settings";
 
 const settingsSchema = z.object(
   Object.fromEntries(
-    TREND_ENGINE_SETTING_META.map((meta) => [meta.key, z.string().max(2000).optional()]),
+    DISCOVER_ENGINE_SETTING_META.map((meta) => [meta.key, z.string().max(2000).optional()]),
   ),
 );
 
 async function requireAdmin() {
   const user = await getSession();
   if (!user) throw unauthorized();
-  if (!isAdminEmail(user.name)) throw forbidden("只有管理员可以配置热点引擎");
+  if (!isAdminEmail(user.name)) throw forbidden("只有管理员可以配置发现引擎");
   return user;
 }
 
 function renderSettings(values: Record<string, string>) {
-  return TREND_ENGINE_SETTING_META.map((meta) => {
+  return DISCOVER_ENGINE_SETTING_META.map((meta) => {
     const value = values[meta.key] ?? "";
     return {
       key: meta.key,
@@ -46,7 +45,7 @@ function renderSettings(values: Record<string, string>) {
 export async function GET() {
   return handler(async () => {
     await requireAdmin();
-    return { settings: renderSettings(await getTrendEngineSettings()) };
+    return { settings: renderSettings(await getDiscoverEngineSettings()) };
   });
 }
 
@@ -57,15 +56,15 @@ export async function PATCH(req: NextRequest) {
     const entries = Object.fromEntries(
       Object.entries(body).filter(([, value]) => value !== undefined) as Array<[string, string]>,
     );
-    await updateTrendEngineSettings(entries);
+    await updateDiscoverEngineSettings(entries);
     runInBackground(recordOperation({
       userId: user.id,
       category: "admin",
-      action: "trend_engine.update",
-      resourceType: "trend_engine_settings",
+      action: "discover_engine.update",
+      resourceType: "discover_engine_settings",
       status: "success",
       metadata: { changedKeys: Object.keys(entries) },
     }));
-    return { settings: renderSettings(await getTrendEngineSettings()) };
+    return { settings: renderSettings(await getDiscoverEngineSettings()) };
   });
 }
