@@ -12,7 +12,7 @@ export interface TrendEngineSettingMeta {
 
 export const TREND_ENGINE_SETTING_META: TrendEngineSettingMeta[] = [
   // X / Twitter
-  { key: "xai_api_key", envName: "XAI_API_KEY", label: "xAI API Key", description: "通过 xAI API 搜索 X，免浏览器 Cookie", secret: true, group: "x" },
+  { key: "xai_api_key", envName: "XAI_API_KEY", label: "xAI API Key", description: "优先使用 xAI X Search，免浏览器 Cookie", secret: true, group: "x" },
   { key: "xquik_api_key", envName: "XQUIK_API_KEY", label: "Xquik API Key", description: "通过 Xquik 中转搜索 X", secret: true, group: "x" },
   { key: "x_auth_token", envName: "AUTH_TOKEN", label: "X Auth Token", description: "x.com 登录 Cookie，可从浏览器提取", secret: true, group: "x" },
   { key: "x_ct0", envName: "CT0", label: "X ct0", description: "x.com 登录 Cookie 的 csrf token", secret: true, group: "x" },

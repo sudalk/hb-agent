@@ -43,6 +43,21 @@ interface XTweet {
   author?: { username?: string };
 }
 
+interface XAISearchItem {
+  title: string;
+  summary: string;
+  url: string | null;
+  likes: number;
+  reposts: number;
+  replies: number;
+  quotes: number;
+  publishedAt: string | null;
+}
+
+interface XAISearchResponse {
+  items: XAISearchItem[];
+}
+
 function sourceWeight(source: string): number {
   return SOURCE_WEIGHTS[source] ?? 1;
 }
@@ -335,6 +350,147 @@ function configuredValue(settings: Record<string, string>, key: string, envName:
   return settings[key]?.trim() || process.env[envName]?.trim() || cfEnv?.[envName]?.trim() || "";
 }
 
+function parseJsonPayload<T>(value: string): T | null {
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    const start = value.indexOf("{");
+    const end = value.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(value.slice(start, end + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function extractXAIOutputText(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const record = payload as Record<string, unknown>;
+  if (typeof record.output_text === "string") return record.output_text;
+
+  if (Array.isArray(record.output)) {
+    for (const part of record.output) {
+      if (!part || typeof part !== "object") continue;
+      const partRecord = part as Record<string, unknown>;
+      if (typeof partRecord.text === "string") return partRecord.text;
+      if (Array.isArray(partRecord.content)) {
+        for (const content of partRecord.content) {
+          if (content && typeof content === "object" && typeof (content as Record<string, unknown>).text === "string") {
+            return (content as Record<string, unknown>).text as string;
+          }
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(record.choices)) {
+    const choice = record.choices[0] as Record<string, unknown> | undefined;
+    const message = choice?.message as Record<string, unknown> | undefined;
+    if (typeof message?.content === "string") return message.content;
+  }
+
+  return "";
+}
+
+async function fetchXAI(keyword: string, settings: Record<string, string>): Promise<SourceResult> {
+  const apiKey = configuredValue(settings, "xai_api_key", "XAI_API_KEY");
+  if (!apiKey) return { source: "x", items: [], status: "skipped" };
+
+  const schema = {
+    type: "object",
+    properties: {
+      items: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            summary: { type: "string" },
+            url: { type: "string" },
+            likes: { type: "number" },
+            reposts: { type: "number" },
+            replies: { type: "number" },
+            quotes: { type: "number" },
+            publishedAt: { type: "string" },
+          },
+          required: ["title", "summary", "url", "likes", "reposts", "replies", "quotes", "publishedAt"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["items"],
+    additionalProperties: false,
+  };
+
+  const prompt = keyword
+    ? `Search X for the most relevant and highest-engagement posts about "${keyword}" from the last 7 days. Return up to 15 posts, preferring original posts with public URLs.`
+    : "Search X for the highest-engagement breaking posts from the last 7 days. Return up to 15 posts, preferring original posts with public URLs.";
+
+  const payload = await fetchJson<unknown>(
+    "https://api.x.ai/v1/responses",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "grok-4.6",
+        input: [
+          {
+            role: "system",
+            content:
+              "You are an X search assistant. Use the x_search tool. Return only the JSON object defined by response_format. Do not add commentary.",
+          },
+          { role: "user", content: prompt },
+        ],
+        tools: [{ type: "x_search" }],
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "x_search_results",
+            schema,
+            strict: true,
+          },
+        },
+      }),
+    },
+    30_000,
+  );
+
+  const parsed = parseJsonPayload<XAISearchResponse>(extractXAIOutputText(payload));
+  const items = (parsed?.items ?? []).slice(0, 15).map((item, index) => {
+    const engagement = {
+      x: {
+        likes: Math.max(0, Math.round(item.likes ?? 0)),
+        replies: Math.max(0, Math.round(item.replies ?? 0)),
+        reposts: Math.max(0, Math.round(item.reposts ?? 0)),
+        quotes: Math.max(0, Math.round(item.quotes ?? 0)),
+      },
+    };
+    return {
+      kind: "topic" as const,
+      rank: index + 1,
+      title: item.title?.slice(0, 120) || "X post",
+      summary: item.summary || item.title || "",
+      sources: ["x"],
+      url: item.url || null,
+      engagement,
+      engagementTotal: engagementTotal(engagement),
+      momentum: "new-this-week",
+      velocityScore: engagementTotal(engagement),
+      score: null,
+      publishedAt: isoDate(item.publishedAt),
+    };
+  });
+
+  return { source: "x", items, status: items.length ? "ok" : "no-results" };
+}
+
 async function fetchXWeb(keyword: string, settings: Record<string, string>): Promise<SourceResult> {
   const authToken = configuredValue(settings, "x_auth_token", "AUTH_TOKEN");
   const ct0 = configuredValue(settings, "x_ct0", "CT0");
@@ -396,6 +552,14 @@ async function fetchXLocal(keyword: string, skillDir: string, env: Record<string
 }
 
 async function fetchX(keyword: string, settings: Record<string, string>, env: Record<string, string>): Promise<SourceResult> {
+  if (configuredValue(settings, "xai_api_key", "XAI_API_KEY")) {
+    try {
+      return await fetchXAI(keyword, settings);
+    } catch {
+      if (getCloudflareEnv()) return { source: "x", items: [], status: "error" };
+    }
+  }
+
   if (configuredValue(settings, "x_auth_token", "AUTH_TOKEN") && configuredValue(settings, "x_ct0", "CT0")) {
     try {
       return await fetchXWeb(keyword, settings);
