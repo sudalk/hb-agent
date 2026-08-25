@@ -72,124 +72,129 @@ export default function LoginPage() {
     (step === "email" ? !normalizedEmail || !normalizedEmail.includes("@") : !/^\d{6}$/.test(code));
 
   return (
-    <div className="relative min-h-dvh overflow-hidden bg-slate-50 text-slate-950">
-      <div
-        className="absolute inset-0 bg-cover bg-[position:34%_center] lg:bg-center"
-        style={{ backgroundImage: "url('/images/login-background.png')" }}
-      />
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "linear-gradient(90deg, rgba(248,250,252,0.1) 0%, rgba(248,250,252,0.35) 48%, rgba(248,250,252,0.94) 76%, rgba(248,250,252,0.98) 100%)",
-        }}
-      />
-      <div className="absolute inset-0 bg-slate-50/50 lg:bg-transparent" />
+    <div className="tech-scene relative flex min-h-dvh items-center justify-center overflow-hidden bg-background px-5 py-10 text-foreground">
+      <div className="tech-orb left-[8%] top-[12%] h-72 w-72 bg-cyan-500/20" />
+      <div className="tech-orb right-[12%] top-[8%] h-96 w-96 bg-violet-500/15" style={{ animationDelay: "-6s" }} />
+      <div className="tech-orb bottom-[6%] left-[35%] h-80 w-80 bg-cyan-400/10" style={{ animationDelay: "-12s" }} />
 
-      <main className="relative z-10 flex min-h-dvh items-center justify-center px-5 py-8 sm:px-8 lg:justify-end lg:px-16 xl:px-24">
-        <div className="w-full max-w-[420px]">
-          <div className="mb-6 flex items-center gap-3 text-slate-900">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/80 bg-white/85 shadow-sm">
-              <span className="text-sm font-semibold">AI</span>
-            </div>
-            <div>
-              <div className="text-sm font-semibold">AI 画布</div>
-              <div className="mt-0.5 text-xs text-slate-500">Agent Collaboration Canvas</div>
-            </div>
+      <main className="relative z-10 w-full max-w-md">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <div className="glass-panel corner-frame flex h-14 w-14 items-center justify-center rounded-2xl">
+            <span className="bg-gradient-to-br from-cyan-300 to-violet-400 bg-clip-text text-xl font-black tracking-tight text-transparent">
+              AI
+            </span>
           </div>
-
-          <div className="rounded-lg border border-white/80 bg-slate-50/95 p-7 shadow-[0_24px_80px_rgba(80,87,117,0.18)] sm:p-8">
-            <div>
-              <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-lg border border-violet-100 bg-violet-50 text-violet-700">
-                {step === "email" ? <Mail className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
-              </div>
-              <h1 className="text-2xl font-semibold leading-8 text-slate-950">登录工作台</h1>
-              <p className="mt-2 text-sm leading-6 text-slate-500">
-                {step === "email" ? "使用白名单邮箱获取验证码，继续进入画布。" : "验证码已发送至邮箱，请在下方完成验证。"}
-              </p>
-            </div>
-
-            <div className="mt-7 space-y-5">
-              <div>
-                <label className="text-sm font-medium text-slate-700">邮箱</label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !disabled) primaryAction();
-                  }}
-                  placeholder="name@example.com"
-                  className="mt-2 h-11 border-slate-200 bg-white px-3.5 shadow-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-violet-300"
-                  autoFocus
-                  disabled={step === "code"}
-                />
-              </div>
-
-              {step === "code" && (
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-medium text-slate-700">验证码</label>
-                    <button
-                      type="button"
-                      className="text-xs font-medium text-violet-700 hover:text-violet-900"
-                      onClick={() => {
-                        setStep("email");
-                        setCode("");
-                        setError("");
-                        setNotice("");
-                      }}
-                    >
-                      修改邮箱
-                    </button>
-                  </div>
-                  <Input
-                    inputMode="numeric"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !disabled) verifyCode();
-                    }}
-                    placeholder="000000"
-                    className="mt-2 h-11 border-slate-200 bg-white text-center text-lg tracking-[0.35em] shadow-none placeholder:text-slate-300 focus-visible:ring-2 focus-visible:ring-violet-300"
-                  />
-                </div>
-              )}
-            </div>
-
-            {notice && (
-              <p className="mt-5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm leading-5 text-emerald-700">
-                {notice}
-              </p>
-            )}
-            {error && (
-              <p className="mt-5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm leading-5 text-red-700">
-                {error}
-              </p>
-            )}
-
-            <Button
-              onClick={primaryAction}
-              disabled={disabled}
-              className="mt-6 h-11 w-full bg-slate-950 text-slate-50 shadow-sm hover:bg-slate-800 focus-visible:ring-slate-400"
-            >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {step === "email" ? "发送验证码" : "进入工作台"}
-              {!loading ? <ArrowRight className="h-4 w-4" /> : null}
-            </Button>
-
-            {step === "code" && (
-              <button
-                type="button"
-                className="mt-4 w-full text-center text-xs font-medium text-slate-500 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={requestCode}
-                disabled={loading}
-              >
-                重新发送验证码
-              </button>
-            )}
+          <h1 className="mt-5 text-2xl font-bold tracking-tight">Agent 协作画布</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            组织上下文，调度专属 Agent，产出可追踪地回到画布。
+          </p>
+          <div className="mt-5 flex items-center gap-3">
+            <span className="hud-label flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 text-cyan-400 pulse-dot" />
+              SYSTEM ONLINE
+            </span>
+            <span className="h-3 w-px bg-border" />
+            <span className="hud-label">v0.3 · CANVAS PROTOCOL</span>
           </div>
         </div>
+
+        <div className="glass-panel relative overflow-hidden rounded-2xl p-8">
+          <div className="scan-line" />
+
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 text-cyan-300">
+              {step === "email" ? <Mail className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
+            </div>
+            <div>
+              <div className="text-sm font-semibold">
+                {step === "email" ? "身份验证" : "安全校验"}
+              </div>
+              <div className="hud-label mt-0.5">{step === "email" ? "STEP 01 / 02" : "STEP 02 / 02"}</div>
+            </div>
+          </div>
+
+          <div className="space-y-5">
+            <div>
+              <label className="hud-label mb-2 block">白名单邮箱</label>
+              <Input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !disabled) primaryAction();
+                }}
+                placeholder="name@example.com"
+                className="h-12 rounded-xl border-border bg-surface/80 px-4 shadow-none transition-shadow focus-visible:shadow-[0_0_0_1px_rgba(34,211,238,0.5),0_0_24px_-6px_var(--glow)]"
+                autoFocus
+                disabled={step === "code"}
+              />
+            </div>
+
+            {step === "code" && (
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="hud-label block">六位验证码</label>
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-cyan-300 underline-offset-4 hover:text-cyan-200 hover:underline"
+                    onClick={() => {
+                      setStep("email");
+                      setCode("");
+                      setError("");
+                      setNotice("");
+                    }}
+                  >
+                    修改邮箱
+                  </button>
+                </div>
+                <Input
+                  inputMode="numeric"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !disabled) verifyCode();
+                  }}
+                  placeholder="000000"
+                  className="h-12 rounded-xl border-border bg-surface/80 text-center font-mono text-lg tracking-[0.4em] shadow-none transition-shadow focus-visible:shadow-[0_0_0_1px_rgba(34,211,238,0.5),0_0_24px_-6px_var(--glow)]"
+                />
+              </div>
+            )}
+          </div>
+
+          {notice && (
+            <p className="mt-5 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2 text-sm leading-5 text-cyan-200">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p className="mt-5 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm leading-5 text-red-300">
+              {error}
+            </p>
+          )}
+
+          <Button
+            onClick={primaryAction}
+            disabled={disabled}
+            className="glow-button mt-7 h-12 w-full rounded-xl border border-cyan-400/40 bg-primary text-sm font-semibold"
+          >
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            {step === "email" ? "发送验证码" : "进入指挥舱"}
+            {!loading ? <ArrowRight className="h-4 w-4" /> : null}
+          </Button>
+
+          {step === "code" && (
+            <button
+              type="button"
+              className="mt-4 w-full text-center text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={requestCode}
+              disabled={loading}
+            >
+              重新发送验证码
+            </button>
+          )}
+        </div>
+
+        <p className="hud-label mt-6 text-center">ENCRYPTED CHANNEL · HMAC SESSION · 30D TTL</p>
       </main>
     </div>
   );

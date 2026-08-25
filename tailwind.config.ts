@@ -42,6 +42,10 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Extended surfaces
+        wall: "var(--wall)",
+        surface: "var(--surface)",
+        content: "var(--content)",
         // Domain-specific
         annotation: {
           goal: "#3b82f6",

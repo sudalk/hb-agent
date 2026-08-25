@@ -350,7 +350,7 @@ export default function ImageWorkshopPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+      <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
         正在打开图作坊
       </div>
@@ -358,22 +358,24 @@ export default function ImageWorkshopPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-950">
-      <header className="border-b border-slate-200 bg-slate-50">
+    <div className="tech-scene min-h-screen overflow-hidden bg-background text-foreground">
+      <div className="tech-orb left-[10%] top-[-10%] h-96 w-96 bg-cyan-500/15" />
+      <div className="tech-orb right-[5%] top-[30%] h-80 w-80 bg-violet-500/12" style={{ animationDelay: "-9s" }} />
+      <header className="sticky top-0 z-30 border-b border-border bg-background/70 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">
             <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard?view=image-workshop")} className="h-8 w-8" title="返回工作台">
               <ArrowLeft className="h-4 w-4" />
             </Button>
-            <div className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-slate-700">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface text-foreground">
               <Images className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-sm font-semibold tracking-normal">图作坊</h1>
-              <p className="text-xs text-slate-500">图片操作与故事视频分开生产</p>
+              <h1 className="text-sm font-semibold tracking-tight">图作坊</h1>
+              <p className="hud-label mt-0.5">IMAGE FORGE · GENERATION CONSOLE</p>
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={() => tab === "story" ? loadStoryJobs() : loadJobs()} className="border-slate-200 bg-slate-50">
+          <Button variant="outline" size="sm" onClick={() => tab === "story" ? loadStoryJobs() : loadJobs()} className="border-border bg-card">
             <RefreshCw className="h-3.5 w-3.5" />
             刷新
           </Button>
@@ -381,7 +383,7 @@ export default function ImageWorkshopPage() {
       </header>
 
       <Tabs value={tab} onValueChange={(value) => { setTab(value as WorkshopTab); setPreviewIndex(null); }} className="mx-auto max-w-7xl px-6 py-5">
-        <TabsList className="rounded-md border border-slate-200 bg-slate-100">
+        <TabsList className="rounded-lg border border-border bg-surface">
           <TabsTrigger value="images" className="gap-2 text-xs">
             <Images className="h-3.5 w-3.5" />
             图片操作
@@ -394,9 +396,9 @@ export default function ImageWorkshopPage() {
 
         <TabsContent value="images" className="mt-5">
           <main className="grid gap-5 lg:grid-cols-[390px_1fr_300px]">
-            <section className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <section className="space-y-4 rounded-xl border border-border bg-card p-4" style={{ boxShadow: "var(--card-shadow)" }}>
               <div>
-                <div className="text-xs font-medium text-slate-500">模式</div>
+                <div className="text-xs font-medium text-muted-foreground">模式</div>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {IMAGE_MODES.map((item) => (
                     <button
@@ -405,12 +407,12 @@ export default function ImageWorkshopPage() {
                       onClick={() => handleModeChange(item.value)}
                       className={`rounded-md border px-3 py-2 text-left transition-colors ${
                         mode === item.value
-                          ? "border-slate-950 bg-slate-950 text-slate-50"
-                          : "border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-surface text-foreground hover:bg-muted"
                       }`}
                     >
                       <span className="block text-xs font-medium">{item.label}</span>
-                      <span className={`mt-1 block text-[11px] ${mode === item.value ? "text-slate-300" : "text-slate-500"}`}>
+                      <span className={`mt-1 block text-[11px] ${mode === item.value ? "text-primary-foreground/70" : "text-muted-foreground"}`}>
                         {item.hint}
                       </span>
                     </button>
@@ -419,17 +421,17 @@ export default function ImageWorkshopPage() {
               </div>
 
               <label className="grid gap-1.5">
-                <span className="text-xs font-medium text-slate-500">提示词</span>
+                <span className="text-xs font-medium text-muted-foreground">提示词</span>
                 <Textarea
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder="描述你想生成或修改的画面"
-                  className="min-h-36 resize-none border-slate-200 bg-slate-100 shadow-none focus-visible:ring-slate-400"
+                  className="min-h-36 resize-none border-border bg-surface shadow-none focus-visible:ring-ring"
                 />
               </label>
 
               {canUpload && (
-                <div className="rounded-md border border-dashed border-slate-300 bg-slate-100 p-3">
+                <div className="rounded-lg border border-dashed border-input bg-surface p-3">
                   <input
                     ref={fileRef}
                     type="file"
@@ -440,10 +442,10 @@ export default function ImageWorkshopPage() {
                   />
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-xs font-medium text-slate-700">参考图</div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">{inputImageUrls.length}/{inputLimit}，{modeHint}</div>
+                      <div className="text-xs font-medium text-foreground">参考图</div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground">{inputImageUrls.length}/{inputLimit}，{modeHint}</div>
                     </div>
-                    <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={uploading || inputImageUrls.length >= inputLimit} className="border-slate-200 bg-slate-50">
+                    <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={uploading || inputImageUrls.length >= inputLimit} className="border-border bg-card">
                       {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
                       上传
                     </Button>
@@ -451,9 +453,9 @@ export default function ImageWorkshopPage() {
                   {inputImageUrls.length > 0 && (
                     <div className="mt-3 grid grid-cols-3 gap-2">
                       {inputImageUrls.map((url) => (
-                        <div key={url} className="group relative overflow-hidden rounded-md border border-slate-200 bg-white">
+                        <div key={url} className="group relative overflow-hidden rounded-lg border border-border bg-card">
                           <img src={url} alt="参考图" className="aspect-square w-full object-cover" />
-                          <button type="button" onClick={() => setInputImageUrls((prev) => prev.filter((item) => item !== url))} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-50 opacity-0 transition-opacity group-hover:opacity-100" title="移除">
+                          <button type="button" onClick={() => setInputImageUrls((prev) => prev.filter((item) => item !== url))} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-md bg-black/70 text-white opacity-0 transition-opacity group-hover:opacity-100" title="移除">
                             <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
@@ -465,26 +467,26 @@ export default function ImageWorkshopPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">模型</span>
+                  <span className="hud-label">模型</span>
                   <Select value={model} onValueChange={handleModelChange} options={SEEDREAM_MODELS.map((item) => ({ value: item.id, label: item.label }))} className="text-xs" />
                 </label>
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">尺寸</span>
+                  <span className="hud-label">尺寸</span>
                   <Select value={size} onValueChange={setSize} options={modelConfig.sizes.map((item) => ({ value: item, label: item }))} />
                 </label>
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">格式</span>
+                  <span className="hud-label">格式</span>
                   <Select value={outputFormat} onValueChange={(value) => setOutputFormat(value as "png" | "jpeg")} options={modelConfig.outputFormats.map((item) => ({ value: item, label: item.toUpperCase() }))} />
                 </label>
                 {mode === "image_series" ? (
                   <label className="grid gap-1.5">
-                    <span className="text-xs font-medium text-slate-500">张数</span>
-                    <Input type="number" min={1} max={10} value={maxImages} onChange={(e) => setMaxImages(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} className="border-slate-200 bg-slate-100 shadow-none" />
+                    <span className="hud-label">张数</span>
+                    <Input type="number" min={1} max={10} value={maxImages} onChange={(e) => setMaxImages(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} className="border-border bg-surface shadow-none" />
                   </label>
                 ) : (
                   <label className="grid gap-1.5">
-                    <span className="text-xs font-medium text-slate-500">水印</span>
-                    <button type="button" onClick={() => setWatermark((prev) => !prev)} className={`h-9 rounded-md border px-3 text-left text-xs ${watermark ? "border-slate-950 bg-slate-950 text-slate-50" : "border-slate-200 bg-slate-100 text-slate-700"}`}>
+                    <span className="hud-label">水印</span>
+                    <button type="button" onClick={() => setWatermark((prev) => !prev)} className={`h-9 rounded-lg border px-3 text-left text-xs transition-colors ${watermark ? "border-cyan-400/50 bg-primary/15 text-cyan-200" : "border-border bg-surface text-muted-foreground"}`}>
                       {watermark ? "开启" : "关闭"}
                     </button>
                   </label>
@@ -493,14 +495,14 @@ export default function ImageWorkshopPage() {
 
               {modelConfig.supportsFastMode && (
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">提示词优化</span>
+                  <span className="hud-label">提示词优化</span>
                   <Select value={optimizeMode} onValueChange={(value) => setOptimizeMode(value as "standard" | "fast")} options={[{ value: "standard", label: "标准模式" }, { value: "fast", label: "极速模式" }]} />
                 </label>
               )}
 
-              {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+              {error && <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>}
 
-              <Button onClick={handleGenerate} disabled={generating} className="h-10 w-full bg-slate-950 text-slate-50 hover:bg-slate-800">
+              <Button onClick={handleGenerate} disabled={generating} className="glow-button h-10 w-full rounded-xl">
                 {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <WandSparkles className="h-4 w-4" />}
                 {generating ? "生成中" : "开始生成"}
               </Button>
@@ -523,38 +525,38 @@ export default function ImageWorkshopPage() {
 
         <TabsContent value="story" className="mt-5">
           <main className="grid gap-5 lg:grid-cols-[390px_1fr_300px]">
-            <section className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <section className="glass-panel corner-frame space-y-4 rounded-2xl p-4">
               <label className="grid gap-1.5">
-                <span className="text-xs font-medium text-slate-500">故事主题</span>
+                <span className="hud-label">故事主题</span>
                 <Textarea
                   value={storyTopic}
                   onChange={(e) => setStoryTopic(e.target.value)}
                   placeholder="例如：凌晨四点的豆浆，一位夜班司机和早餐店老板的善意接力"
-                  className="min-h-32 resize-none border-slate-200 bg-slate-100 shadow-none focus-visible:ring-slate-400"
+                  className="min-h-32 resize-none rounded-lg border-border bg-surface shadow-none focus-visible:ring-ring"
                 />
               </label>
 
               <label className="grid gap-1.5">
-                <span className="text-xs font-medium text-slate-500">固定画风</span>
-                <Textarea value={storyStyle} onChange={(e) => setStoryStyle(e.target.value)} className="min-h-24 resize-none border-slate-200 bg-slate-100 shadow-none focus-visible:ring-slate-400" />
+                <span className="hud-label">固定画风</span>
+                <Textarea value={storyStyle} onChange={(e) => setStoryStyle(e.target.value)} className="min-h-24 resize-none rounded-lg border-border bg-surface shadow-none focus-visible:ring-ring" />
               </label>
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">图像模型</span>
+                  <span className="hud-label">图像模型</span>
                   <Select value={storyModel} onValueChange={setStoryModel} options={STORY_IMAGE_MODELS} className="text-xs" />
                 </label>
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">母图尺寸</span>
+                  <span className="hud-label">母图尺寸</span>
                   <Select value={storySize} onValueChange={setStorySize} options={STORY_SIZES[storyModel] ?? STORY_SIZES["gpt-image-2"]} />
                 </label>
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">视频时长</span>
+                  <span className="hud-label">视频时长</span>
                   <Select value={String(storyDuration)} onValueChange={(value) => setStoryDuration(Number(value))} options={[{ value: "35", label: "35 秒 / 7 幕" }, { value: "40", label: "40 秒 / 8 幕" }, { value: "45", label: "45 秒 / 9 幕" }]} />
                 </label>
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-medium text-slate-500">本机配音</span>
-                  <button type="button" onClick={() => setVoiceEnabled((prev) => !prev)} className={`inline-flex h-9 items-center justify-center gap-2 rounded-md border px-3 text-xs ${voiceEnabled ? "border-slate-950 bg-slate-950 text-slate-50" : "border-slate-200 bg-slate-100 text-slate-700"}`}>
+                  <span className="hud-label">本机配音</span>
+                  <button type="button" onClick={() => setVoiceEnabled((prev) => !prev)} className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs transition-colors ${voiceEnabled ? "border-cyan-400/50 bg-primary/15 text-cyan-200" : "border-border bg-surface text-muted-foreground"}`}>
                     <Mic className="h-3.5 w-3.5" />
                     {voiceEnabled ? "开启" : "关闭"}
                   </button>
@@ -564,19 +566,19 @@ export default function ImageWorkshopPage() {
               {voiceEnabled && (
                 <div className="grid grid-cols-2 gap-3">
                   <label className="grid gap-1.5">
-                    <span className="text-xs font-medium text-slate-500">声音</span>
+                    <span className="hud-label">声音</span>
                     <Select value={voiceName} onValueChange={setVoiceName} options={[{ value: "zh-CN-XiaoxiaoNeural", label: "晓晓 女声" }, { value: "zh-CN-YunxiNeural", label: "云希 男声" }, { value: "zh-CN-XiaoyiNeural", label: "晓伊 女声" }]} />
                   </label>
                   <label className="grid gap-1.5">
-                    <span className="text-xs font-medium text-slate-500">语速</span>
+                    <span className="hud-label">语速</span>
                     <Select value={voiceRate} onValueChange={setVoiceRate} options={[{ value: "+0%", label: "正常" }, { value: "-8%", label: "稍慢" }, { value: "+8%", label: "稍快" }]} />
                   </label>
                 </div>
               )}
 
-              {storyError && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{storyError}</div>}
+              {storyError && <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{storyError}</div>}
 
-              <Button onClick={handleStoryGenerate} disabled={storyGenerating} className="h-10 w-full bg-slate-950 text-slate-50 hover:bg-slate-800">
+              <Button onClick={handleStoryGenerate} disabled={storyGenerating} className="glow-button h-10 w-full rounded-xl">
                 {storyGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileArchive className="h-4 w-4" />}
                 {storyGenerating ? "生成工程中" : "生成故事视频工程包"}
               </Button>
@@ -601,24 +603,24 @@ export default function ImageWorkshopPage() {
       </Tabs>
 
       {previewUrl && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4" role="dialog" aria-modal="true" onClick={closePreview}>
-          <div className="absolute left-4 top-4 rounded-md bg-slate-900/80 px-3 py-2 text-xs text-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" onClick={closePreview}>
+          <div className="absolute left-4 top-4 rounded-lg border border-cyan-400/30 bg-black/70 px-3 py-2 font-mono text-xs text-cyan-200">
             {previewIndex! + 1} / {outputImages.length}
           </div>
           <div className="absolute right-4 top-4 flex gap-2">
-            <a href={previewUrl} download className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-slate-50 text-slate-800 hover:bg-white" title="下载" onClick={(e) => e.stopPropagation()}>
+            <a href={previewUrl} download className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:border-cyan-400/40 hover:text-cyan-300" title="下载" onClick={(e) => e.stopPropagation()}>
               <Download className="h-4 w-4" />
             </a>
-            <button type="button" onClick={closePreview} className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-slate-50 text-slate-800 hover:bg-white" title="关闭">
+            <button type="button" onClick={closePreview} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:border-cyan-400/40 hover:text-cyan-300" title="关闭">
               <X className="h-4 w-4" />
             </button>
           </div>
           {outputImages.length > 1 && (
             <>
-              <button type="button" onClick={(e) => { e.stopPropagation(); showPrevPreview(); }} className="absolute left-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md bg-slate-50 text-slate-800 hover:bg-white" title="上一张">
+              <button type="button" onClick={(e) => { e.stopPropagation(); showPrevPreview(); }} className="absolute left-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:border-cyan-400/40 hover:text-cyan-300" title="上一张">
                 <ChevronLeft className="h-5 w-5" />
               </button>
-              <button type="button" onClick={(e) => { e.stopPropagation(); showNextPreview(); }} className="absolute right-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md bg-slate-50 text-slate-800 hover:bg-white" title="下一张">
+              <button type="button" onClick={(e) => { e.stopPropagation(); showNextPreview(); }} className="absolute right-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:border-cyan-400/40 hover:text-cyan-300" title="下一张">
                 <ChevronRight className="h-5 w-5" />
               </button>
             </>
@@ -656,14 +658,15 @@ function ResultPanel({
   onUseAsReference?: (url: string) => void;
 }) {
   return (
-    <section className="min-h-[640px] rounded-lg border border-slate-200 bg-slate-50 p-4">
+    <section className="glass-panel corner-frame min-h-[640px] rounded-2xl p-4">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold tracking-normal text-slate-950">{title}</h2>
-          <p className="mt-1 text-xs text-slate-500">{subtitle}</p>
+          <div className="hud-label mb-1.5">{storyMode ? "STORY OUTPUT" : "OUTPUT FEED"}</div>
+          <h2 className="text-sm font-semibold tracking-normal text-foreground">{title}</h2>
+          <p className="mt-1 font-mono text-[11px] text-muted-foreground">{subtitle}</p>
         </div>
         {packageUrl && (
-          <a href={packageUrl} download={packageName} className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-slate-950 px-3 text-xs font-medium text-slate-50 hover:bg-slate-800">
+          <a href={packageUrl} download={packageName} className="glow-button inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground">
             <FileArchive className="h-3.5 w-3.5" />
             下载工程包
           </a>
@@ -671,26 +674,27 @@ function ResultPanel({
       </div>
 
       {images.length === 0 ? (
-        <div className="flex min-h-[520px] flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-100 text-center">
-          {storyMode ? <Film className="h-8 w-8 text-slate-400" /> : <Images className="h-8 w-8 text-slate-400" />}
-          <p className="mt-3 text-sm font-medium text-slate-700">{emptyTitle}</p>
-          <p className="mt-1 text-xs text-slate-500">{emptyHint}</p>
+        <div className="relative flex min-h-[520px] flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-border bg-surface/50 text-center">
+          <div className="absolute inset-0 opacity-30" style={{ backgroundImage: "linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to bottom, var(--line) 1px, transparent 1px)", backgroundSize: "28px 28px" }} />
+          {storyMode ? <Film className="relative h-8 w-8 text-cyan-300/60" /> : <Images className="relative h-8 w-8 text-cyan-300/60" />}
+          <p className="relative mt-3 text-sm font-medium text-foreground">{emptyTitle}</p>
+          <p className="relative mt-1 text-xs text-muted-foreground">{emptyHint}</p>
         </div>
       ) : (
         <div className="space-y-3">
           {storyMode && (
-            <div className="rounded-md border border-slate-200 bg-slate-100 px-3 py-2 text-xs text-slate-600">
+            <div className="rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[11px] text-muted-foreground">
               已生成 {images.length} 幕彩色母图；下载工程包后在本机执行 <span className="font-mono">python scripts/render.py story.json</span> 输出 MP4。
             </div>
           )}
           <div className={`grid gap-3 ${images.length === 1 ? "grid-cols-1" : "sm:grid-cols-2"}`}>
             {images.map((url, index) => (
-              <figure key={url} className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                <button type="button" onClick={() => onPreview(index)} className="block w-full bg-slate-100" title="点击放大">
+              <figure key={url} className="overflow-hidden rounded-xl border border-border bg-card transition-shadow hover:shadow-[0_0_24px_-8px_var(--glow)]">
+                <button type="button" onClick={() => onPreview(index)} className="block w-full bg-surface" title="点击放大">
                   <img src={url} alt={storyMode ? `第 ${index + 1} 幕` : `生成图 ${index + 1}`} className="max-h-[620px] w-full object-contain" />
                 </button>
-                <figcaption className="flex items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
-                  <span className="text-xs text-slate-500">{storyMode ? `第 ${index + 1} 幕` : `图 ${index + 1}`}</span>
+                <figcaption className="flex items-center justify-between gap-2 border-t border-border px-3 py-2">
+                  <span className="font-mono text-[11px] text-muted-foreground">{storyMode ? `第 ${index + 1} 幕` : `IMG_${String(index + 1).padStart(2, "0")}`}</span>
                   <div className="flex gap-1">
                     <Button variant="ghost" size="icon" className="h-8 w-8" title="复制链接" onClick={() => navigator.clipboard.writeText(url)}>
                       <Copy className="h-3.5 w-3.5" />
@@ -700,7 +704,7 @@ function ResultPanel({
                         <RefreshCw className="h-3.5 w-3.5" />
                       </Button>
                     )}
-                    <a href={url} download className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-950" title="下载">
+                    <a href={url} download className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-surface hover:text-foreground" title="下载">
                       <Download className="h-3.5 w-3.5" />
                     </a>
                   </div>
@@ -728,30 +732,31 @@ function HistoryPanel({
   onDelete: (job: ImageWorkshopJob) => void;
 }) {
   return (
-    <aside className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+    <aside className="glass-panel rounded-2xl p-4">
       <div className="mb-3">
+        <div className="hud-label mb-1.5">HISTORY</div>
         <h2 className="text-sm font-semibold tracking-normal">{title}</h2>
-        <p className="mt-1 text-xs text-slate-500">{jobs.length} 个任务</p>
+        <p className="mt-1 font-mono text-[11px] text-muted-foreground">{jobs.length} 个任务</p>
       </div>
       {jobs.length === 0 ? (
-        <div className="rounded-md border border-dashed border-slate-300 bg-slate-100 px-4 py-10 text-center text-xs text-slate-500">
+        <div className="rounded-xl border border-dashed border-border bg-surface/50 px-4 py-10 text-center font-mono text-xs text-muted-foreground">
           暂无历史任务
         </div>
       ) : (
         <div className="space-y-2">
           {jobs.map((job) => (
-            <div key={job.id} className={`rounded-md border p-3 transition-colors ${activeId === job.id ? "border-slate-950 bg-slate-100" : "border-slate-200 bg-slate-50 hover:bg-slate-100"}`}>
+            <div key={job.id} className={`rounded-xl border p-3 transition-colors ${activeId === job.id ? "border-cyan-400/40 bg-primary/10 shadow-[0_0_20px_-6px_var(--glow)]" : "border-border bg-card hover:bg-surface"}`}>
               <button type="button" onClick={() => onRestore(job)} className="block w-full text-left">
-                <span className="block truncate text-xs font-medium text-slate-900">{job.title}</span>
-                <span className="mt-1 block truncate text-[11px] text-slate-500">
+                <span className="block truncate text-xs font-medium text-foreground">{job.title}</span>
+                <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
                   {modeLabel(job.mode)} · {formatTime(job.updated_at)}
                 </span>
-                <span className={`mt-2 inline-flex rounded-md px-1.5 py-0.5 text-[11px] ${job.status === "done" ? "bg-emerald-50 text-emerald-700" : job.status === "failed" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}>
+                <span className={`mt-2 inline-flex rounded-md border px-1.5 py-0.5 font-mono text-[11px] ${job.status === "done" ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300" : job.status === "failed" ? "border-red-400/30 bg-red-400/10 text-red-300" : "border-amber-400/30 bg-amber-400/10 text-amber-300"}`}>
                   {job.status}
                 </span>
               </button>
               <div className="mt-2 flex justify-end">
-                <Button variant="ghost" size="icon" className="h-7 w-7 text-slate-400 hover:text-red-600" title="删除" onClick={() => onDelete(job)}>
+                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" title="删除" onClick={() => onDelete(job)}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </div>

@@ -29,6 +29,8 @@ model User {
   dreamNotes    DreamNote[]
   imageWorkshopJobs ImageWorkshopJob[]
   operationLogs OperationLog[]
+  trendQueries  TrendQuery[]
+  trendSubscriptions TrendSubscription[]
 }
 
 model EmailVerification {
@@ -371,4 +373,63 @@ model Output {
   @@index([canvasId])
   @@index([status])
   @@index([type])
+}
+
+// ────────────────────────────────────────────────────────────────
+// Trends — agent-driven hot search & push feed
+// ────────────────────────────────────────────────────────────────
+
+model TrendQuery {
+  id           String           @id @default(cuid())
+  ownerId      String
+  owner        User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  mode         String // "topic" | "discover"
+  topic        String
+  status       String           @default("running") // running | done | failed
+  sourceStatus String           @default("{}") // JSON-encoded map
+  resultCount  Int              @default(0)
+  error        String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  feedItems    TrendFeedItem[]
+
+  @@index([ownerId, createdAt])
+  @@index([status])
+}
+
+model TrendFeedItem {
+  id              String    @id @default(cuid())
+  queryId         String
+  query           TrendQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  ownerId         String
+  kind            String // "cluster" | "topic"
+  rank            Int       @default(0)
+  title           String
+  summary         String
+  whyHot          String    @default("")
+  sources         String    @default("[]") // JSON-encoded string[]
+  url             String?
+  engagement      String    @default("{}") // JSON-encoded map
+  engagementTotal Int       @default(0)
+  momentum        String?
+  velocityScore   Float?
+  score           Float?
+  publishedAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([ownerId, createdAt])
+  @@index([queryId, rank])
+}
+
+model TrendSubscription {
+  id        String   @id @default(cuid())
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  topic     String
+  mode      String   @default("topic") // topic | discover
+  enabled   Boolean  @default(true)
+  lastRunAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([ownerId])
 }

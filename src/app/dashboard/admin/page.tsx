@@ -10,6 +10,7 @@ import {
   Clock3,
   Cpu,
   Gauge,
+  Flame,
   Image as ImageIcon,
   LayoutDashboard,
   Loader2,
@@ -30,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 
-type AdminView = "overview" | "operations" | "models" | "access";
+type AdminView = "overview" | "operations" | "models" | "access" | "trend-engine";
 type OperationPeriod = "24h" | "7d" | "30d";
 type OperationStatusFilter = "all" | "success" | "failed";
 type OperationCategoryFilter = "all" | "dream_notes" | "image" | "admin";
@@ -124,6 +125,7 @@ const NAV_ITEMS: Array<{ id: AdminView; label: string; description: string; icon
   { id: "operations", label: "操作记录", description: "执行链路与错误", icon: ScrollText },
   { id: "models", label: "模型配置", description: "运行时模型选择", icon: Cpu },
   { id: "access", label: "登录权限", description: "邮箱白名单", icon: ShieldCheck },
+  { id: "trend-engine", label: "热点引擎", description: "last30days 数据源", icon: Flame },
 ];
 
 const MODEL_SETTING_LABELS: Record<ModelSettingKey, { label: string; description: string }> = {
@@ -222,14 +224,14 @@ function categoryLabel(category: string): string {
 
 function AdminSkeleton() {
   return (
-    <div className="flex min-h-screen bg-[oklch(0.965_0.006_235)]">
-      <div className="hidden w-60 border-r border-[oklch(0.88_0.009_235)] bg-[oklch(0.94_0.008_235)] md:block" />
+    <div className="flex min-h-screen bg-background">
+      <div className="hidden w-60 border-r border-border bg-surface md:block" />
       <div className="flex-1 p-8">
-        <div className="h-7 w-48 animate-pulse rounded bg-[oklch(0.88_0.008_235)]" />
-        <div className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[oklch(0.87_0.009_235)] bg-[oklch(0.87_0.009_235)] lg:grid-cols-5">
-          {[0, 1, 2, 3, 4].map((item) => <div key={item} className="h-24 animate-pulse bg-[oklch(0.97_0.005_235)]" />)}
+        <div className="h-7 w-48 animate-pulse rounded bg-muted" />
+        <div className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border lg:grid-cols-5">
+          {[0, 1, 2, 3, 4].map((item) => <div key={item} className="h-24 animate-pulse bg-surface" />)}
         </div>
-        <div className="mt-8 h-72 animate-pulse rounded-md bg-[oklch(0.91_0.007_235)]" />
+        <div className="mt-8 h-72 animate-pulse rounded-lg bg-muted" />
       </div>
     </div>
   );
@@ -237,11 +239,11 @@ function AdminSkeleton() {
 
 function StatusBadge({ status }: { status: "success" | "failed" }) {
   return status === "success" ? (
-    <Badge variant="success" className="gap-1 border-emerald-200 bg-emerald-50 text-emerald-700">
+    <Badge variant="success" className="gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300">
       <CheckCircle2 className="h-3 w-3" />成功
     </Badge>
   ) : (
-    <Badge variant="destructive" className="gap-1 border-red-200 bg-red-50 text-red-700">
+    <Badge variant="destructive" className="gap-1 border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-300">
       <XCircle className="h-3 w-3" />失败
     </Badge>
   );
@@ -250,7 +252,7 @@ function StatusBadge({ status }: { status: "success" | "failed" }) {
 function TrendChart({ data }: { data: OperationDashboard["trend"] }) {
   const max = Math.max(1, ...data.map((item) => item.total));
   if (!data.length) {
-    return <div className="flex h-44 items-center justify-center text-xs text-slate-500">暂无趋势数据</div>;
+    return <div className="flex h-44 items-center justify-center text-xs text-muted-foreground">暂无趋势数据</div>;
   }
   return (
     <div className="flex h-44 items-end gap-2" aria-label="请求趋势图">
@@ -259,10 +261,10 @@ function TrendChart({ data }: { data: OperationDashboard["trend"] }) {
         const failedHeight = item.total ? Math.round((item.failed / item.total) * height) : 0;
         return (
           <div key={item.date} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-2">
-            <div className="relative w-full max-w-10 overflow-hidden rounded-sm bg-[oklch(0.73_0.055_210)]" style={{ height }} title={`${item.total} 次，失败 ${item.failed} 次`}>
-              {failedHeight > 0 && <div className="absolute inset-x-0 bottom-0 bg-[oklch(0.64_0.17_28)]" style={{ height: failedHeight }} />}
+            <div className="relative w-full max-w-10 overflow-hidden rounded-sm bg-gradient-to-t from-cyan-500/80 to-cyan-300/60 shadow-[0_0_12px_-2px_var(--glow)]" style={{ height }} title={`${item.total} 次，失败 ${item.failed} 次`}>
+              {failedHeight > 0 && <div className="absolute inset-x-0 bottom-0 bg-destructive/80" style={{ height: failedHeight }} />}
             </div>
-            <span className="truncate text-[10px] text-slate-500">{item.date.slice(5)}</span>
+            <span className="truncate text-[10px] text-muted-foreground">{item.date.slice(5)}</span>
           </div>
         );
       })}
@@ -272,10 +274,10 @@ function TrendChart({ data }: { data: OperationDashboard["trend"] }) {
 
 function Metric({ label, value, detail, icon: Icon }: { label: string; value: string; detail: string; icon: ComponentType<{ className?: string }> }) {
   return (
-    <div className="min-w-0 bg-[oklch(0.978_0.004_235)] px-4 py-4">
-      <div className="flex items-center gap-2 text-xs text-slate-500"><Icon className="h-3.5 w-3.5" />{label}</div>
-      <div className="mt-2 text-2xl font-semibold text-slate-950">{value}</div>
-      <div className="mt-1 truncate text-[11px] text-slate-500">{detail}</div>
+    <div className="relative min-w-0 bg-card px-5 py-5">
+      <div className="flex items-center gap-2"><Icon className="h-3.5 w-3.5 text-cyan-300" /><span className="hud-label">{label}</span></div>
+      <div className="mt-2.5 font-mono text-2xl font-bold text-foreground">{value}</div>
+      <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{detail}</div>
     </div>
   );
 }
@@ -286,6 +288,17 @@ export default function AdminPage() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
   const [modelSettings, setModelSettings] = useState<EditableModelSetting[]>([]);
+  const [trendSettings, setTrendSettings] = useState<Array<{
+    key: string;
+    label: string;
+    description: string;
+    group: string;
+    secret: boolean;
+    placeholder: string;
+    configured: boolean;
+    display: string;
+    draftValue: string;
+  }>>([]);
   const [operations, setOperations] = useState<OperationDashboard>(EMPTY_OPERATIONS);
   const [period, setPeriod] = useState<OperationPeriod>("24h");
   const [statusFilter, setStatusFilter] = useState<OperationStatusFilter>("all");
@@ -295,6 +308,8 @@ export default function AdminPage() {
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelSaving, setModelSaving] = useState(false);
+  const [trendLoading, setTrendLoading] = useState(false);
+  const [trendSaving, setTrendSaving] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [newNote, setNewNote] = useState("");
@@ -370,6 +385,25 @@ export default function AdminPage() {
     }
   };
 
+  const loadTrendSettings = async () => {
+    setTrendLoading(true);
+    setError("");
+    try {
+      const resp = await fetch("/api/admin/trend-engine", { cache: "no-store" });
+      if (handleAuthResponse(resp.status)) return;
+      const result = await resp.json();
+      if (!result.ok) throw new Error(result?.error?.message ?? "热点引擎配置加载失败");
+      setTrendSettings(result.data.settings.map((setting: {
+        key: string; label: string; description: string; group: string;
+        secret: boolean; placeholder: string; configured: boolean; display: string;
+      }) => ({ ...setting, draftValue: "" })));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "热点引擎配置加载失败");
+    } finally {
+      setTrendLoading(false);
+    }
+  };
+
   useEffect(() => {
     (async () => {
       try {
@@ -384,7 +418,7 @@ export default function AdminPage() {
           return;
         }
         setUser(result.data);
-        await Promise.all([loadOperations(), loadEntries(), loadModelSettings()]);
+        await Promise.all([loadOperations(), loadEntries(), loadModelSettings(), loadTrendSettings()]);
       } finally {
         setLoading(false);
       }
@@ -397,6 +431,7 @@ export default function AdminPage() {
     if (view === "overview" || view === "operations") void loadOperations();
     if (view === "models") void loadModelSettings();
     if (view === "access") void loadEntries();
+    if (view === "trend-engine") void loadTrendSettings();
   };
 
   const patchEntry = (id: string, patch: Partial<EditableEntry>) => {
@@ -453,6 +488,39 @@ export default function AdminPage() {
     }
   };
 
+  const patchTrendSetting = (key: string, draftValue: string) => {
+    setTrendSettings((prev) => prev.map((setting) => setting.key === key ? { ...setting, draftValue } : setting));
+  };
+
+  const handleSaveTrendSettings = async () => {
+    setTrendSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const payload = Object.fromEntries(
+        trendSettings
+          .filter((setting) => setting.draftValue.trim() !== "")
+          .map((setting) => [setting.key, setting.draftValue.trim()]),
+      );
+      const resp = await fetch("/api/admin/trend-engine", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await resp.json();
+      if (!result.ok) throw new Error(result?.error?.message ?? "热点引擎配置保存失败");
+      setTrendSettings(result.data.settings.map((setting: {
+        key: string; label: string; description: string; group: string;
+        secret: boolean; placeholder: string; configured: boolean; display: string;
+      }) => ({ ...setting, draftValue: "" })));
+      setMessage("热点引擎配置已保存，下次研究立即生效");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "热点引擎配置保存失败");
+    } finally {
+      setTrendSaving(false);
+    }
+  };
+
   const handleSaveEntry = async (entry: EditableEntry) => {
     patchEntry(entry.id, { saving: true });
     setError("");
@@ -503,13 +571,13 @@ export default function AdminPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-slate-500">梦幻笔记与图片服务</p>
-          <h2 className="mt-1 text-2xl font-semibold text-slate-950">运行总览</h2>
+          <p className="text-xs text-muted-foreground">梦幻笔记与图片服务</p>
+          <h2 className="mt-1 text-2xl font-semibold text-foreground">运行总览</h2>
         </div>
         <Select value={period} onValueChange={(value) => { setPeriod(value as OperationPeriod); void loadOperations({ period: value as OperationPeriod }); }} options={PERIOD_OPTIONS} className="w-40" />
       </div>
 
-      <section className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[oklch(0.86_0.01_235)] bg-[oklch(0.86_0.01_235)] lg:grid-cols-5">
+      <section className="glass-panel mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-2xl bg-border lg:grid-cols-5">
         <Metric label="成功率" value={`${operations.summary.successRate}%`} detail={`${operations.summary.failed} 次失败`} icon={Gauge} />
         <Metric label="平均耗时" value={formatDuration(operations.summary.avgDurationMs)} detail={`${operations.summary.total} 条阶段记录`} icon={Clock3} />
         <Metric label="活跃用户" value={String(operations.summary.activeUsers)} detail={PERIOD_OPTIONS.find((item) => item.value === period)?.label ?? "当前时段"} icon={Users} />
@@ -519,58 +587,61 @@ export default function AdminPage() {
 
       <div className="mt-8 grid gap-8 xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.75fr)]">
         <section>
-          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+          <div className="flex items-center justify-between border-b border-border pb-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">请求趋势</h3>
-              <p className="mt-1 text-xs text-slate-500">蓝色为全部记录，红色为失败</p>
+              <div className="hud-label mb-1">REQUEST TREND</div>
+              <h3 className="text-sm font-semibold text-foreground">请求趋势</h3>
+              <p className="mt-1 text-xs text-muted-foreground">青色为全部记录，红色为失败</p>
             </div>
-            <BarChart3 className="h-4 w-4 text-slate-400" />
+            <BarChart3 className="h-4 w-4 text-muted-foreground" />
           </div>
           <div className="pt-5"><TrendChart data={operations.trend} /></div>
         </section>
 
         <section>
-          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+          <div className="flex items-center justify-between border-b border-border pb-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">失败原因</h3>
-              <p className="mt-1 text-xs text-slate-500">优先处理高频异常</p>
+              <div className="hud-label mb-1">ERROR ANALYSIS</div>
+              <h3 className="text-sm font-semibold text-foreground">失败原因</h3>
+              <p className="mt-1 text-xs text-muted-foreground">优先处理高频异常</p>
             </div>
             <AlertTriangle className="h-4 w-4 text-amber-600" />
           </div>
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-border">
             {operations.errors.length ? operations.errors.map((item) => (
               <div key={item.code} className="flex items-center justify-between py-3 text-sm">
-                <span className="text-slate-700">{ERROR_LABELS[item.code] ?? item.code}</span>
-                <span className="font-mono text-xs text-slate-500">{item.count}</span>
+                <span className="text-foreground">{ERROR_LABELS[item.code] ?? item.code}</span>
+                <span className="font-mono text-xs text-muted-foreground">{item.count}</span>
               </div>
-            )) : <div className="py-10 text-center text-xs text-slate-500">当前时段没有失败记录</div>}
+            )) : <div className="py-10 text-center text-xs text-muted-foreground">当前时段没有失败记录</div>}
           </div>
         </section>
       </div>
 
       <section className="mt-9">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div className="flex items-center justify-between border-b border-border pb-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">阶段耗时</h3>
-            <p className="mt-1 text-xs text-slate-500">快速定位 OCR、模型和生图瓶颈</p>
+            <div className="hud-label mb-1">STAGE LATENCY</div>
+            <h3 className="text-sm font-semibold text-foreground">阶段耗时</h3>
+            <p className="mt-1 text-xs text-muted-foreground">快速定位 OCR、模型和生图瓶颈</p>
           </div>
-          <Activity className="h-4 w-4 text-slate-400" />
+          <Activity className="h-4 w-4 text-muted-foreground" />
         </div>
         <div className="overflow-x-auto">
           <div className="min-w-[620px]">
-            <div className="grid grid-cols-[1fr_100px_100px_140px] px-3 py-2 text-[11px] font-medium text-slate-500">
+            <div className="grid grid-cols-[1fr_100px_100px_140px] px-3 py-2 text-[11px] font-medium text-muted-foreground">
               <span>阶段</span><span>次数</span><span>失败</span><span className="text-right">平均耗时</span>
             </div>
-            <div className="divide-y divide-slate-200 border-y border-slate-200">
+            <div className="divide-y divide-border border-y border-border">
               {operations.stages.map((stage) => (
                 <div key={stage.action} className="grid grid-cols-[1fr_100px_100px_140px] items-center px-3 py-3 text-sm">
-                  <span className="font-medium text-slate-800">{ACTION_LABELS[stage.action] ?? stage.action}</span>
-                  <span className="text-slate-500">{stage.total}</span>
-                  <span className={stage.failed ? "text-red-600" : "text-slate-500"}>{stage.failed}</span>
-                  <span className="text-right font-mono text-xs text-slate-600">{formatDuration(stage.avgDurationMs)}</span>
+                  <span className="font-medium text-foreground">{ACTION_LABELS[stage.action] ?? stage.action}</span>
+                  <span className="text-muted-foreground">{stage.total}</span>
+                  <span className={stage.failed ? "text-destructive" : "text-muted-foreground"}>{stage.failed}</span>
+                  <span className="text-right font-mono text-xs text-muted-foreground">{formatDuration(stage.avgDurationMs)}</span>
                 </div>
               ))}
-              {!operations.stages.length && <div className="py-10 text-center text-xs text-slate-500">还没有阶段数据</div>}
+              {!operations.stages.length && <div className="py-10 text-center text-xs text-muted-foreground">还没有阶段数据</div>}
             </div>
           </div>
         </div>
@@ -582,8 +653,8 @@ export default function AdminPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-slate-500">不记录原始手写内容</p>
-          <h2 className="mt-1 text-2xl font-semibold text-slate-950">操作记录</h2>
+          <p className="text-xs text-muted-foreground">不记录原始手写内容</p>
+          <h2 className="mt-1 text-2xl font-semibold text-foreground">操作记录</h2>
         </div>
         <div className="grid w-full gap-2 sm:w-auto sm:grid-cols-3">
           <Select value={period} onValueChange={(value) => setPeriod(value as OperationPeriod)} options={PERIOD_OPTIONS} className="sm:w-40" />
@@ -592,32 +663,32 @@ export default function AdminPage() {
         </div>
       </div>
       <div className="mt-4 flex justify-end">
-        <Button variant="outline" size="sm" onClick={() => void loadOperations()} disabled={operationsLoading} className="border-slate-200 bg-[oklch(0.975_0.004_235)]">
+        <Button variant="outline" size="sm" onClick={() => void loadOperations()} disabled={operationsLoading} className="border-border bg-card">
           <RefreshCw className={`h-3.5 w-3.5 ${operationsLoading ? "animate-spin" : ""}`} />应用筛选
         </Button>
       </div>
-      <section className="mt-5 overflow-hidden rounded-md border border-slate-200 bg-[oklch(0.978_0.004_235)]">
+      <section className="glass-panel mt-5 overflow-hidden rounded-2xl">
         <div className="overflow-x-auto">
           <div className="min-w-[980px]">
-            <div className="grid grid-cols-[130px_130px_1fr_110px_100px_140px_150px] border-b border-slate-200 bg-[oklch(0.945_0.007_235)] px-4 py-2.5 text-[11px] font-medium text-slate-500">
+            <div className="grid grid-cols-[130px_130px_1fr_110px_100px_140px_150px] border-b border-border bg-surface px-4 py-2.5 text-[11px] font-medium text-muted-foreground">
               <span>时间</span><span>类别</span><span>操作</span><span>状态</span><span>耗时</span><span>用户</span><span>资源</span>
             </div>
-            <div className="divide-y divide-slate-200">
+            <div className="divide-y divide-border">
               {operations.logs.map((log) => (
-                <div key={log.id} className="grid grid-cols-[130px_130px_1fr_110px_100px_140px_150px] items-center px-4 py-3 text-xs hover:bg-[oklch(0.96_0.005_235)]">
-                  <span className="text-slate-500">{formatTime(log.createdAt)}</span>
-                  <span className="text-slate-600">{categoryLabel(log.category)}</span>
+                <div key={log.id} className="grid grid-cols-[130px_130px_1fr_110px_100px_140px_150px] items-center px-4 py-3 text-xs hover:bg-surface">
+                  <span className="text-muted-foreground">{formatTime(log.createdAt)}</span>
+                  <span className="text-muted-foreground">{categoryLabel(log.category)}</span>
                   <div className="min-w-0 pr-3">
-                    <div className="truncate font-medium text-slate-800">{ACTION_LABELS[log.action] ?? log.action}</div>
-                    <div className="mt-1 truncate text-[10px] text-slate-500">{log.model || log.errorMessage || (log.intent ? `意图 ${log.intent}` : "-")}</div>
+                    <div className="truncate font-medium text-foreground">{ACTION_LABELS[log.action] ?? log.action}</div>
+                    <div className="mt-1 truncate text-[10px] text-muted-foreground">{log.model || log.errorMessage || (log.intent ? `意图 ${log.intent}` : "-")}</div>
                   </div>
                   <span><StatusBadge status={log.status} /></span>
-                  <span className="font-mono text-slate-600">{formatDuration(log.durationMs)}</span>
-                  <span className="truncate text-slate-500" title={log.userEmail ?? "系统"}>{log.userEmail ?? "系统"}</span>
-                  <span className="font-mono text-[10px] text-slate-500" title={log.resourceId ?? ""}>{shortId(log.resourceId)}</span>
+                  <span className="font-mono text-muted-foreground">{formatDuration(log.durationMs)}</span>
+                  <span className="truncate text-muted-foreground" title={log.userEmail ?? "系统"}>{log.userEmail ?? "系统"}</span>
+                  <span className="font-mono text-[10px] text-muted-foreground" title={log.resourceId ?? ""}>{shortId(log.resourceId)}</span>
                 </div>
               ))}
-              {!operations.logs.length && <div className="py-16 text-center text-sm text-slate-500">当前筛选条件下没有操作记录</div>}
+              {!operations.logs.length && <div className="py-16 text-center text-sm text-muted-foreground">当前筛选条件下没有操作记录</div>}
             </div>
           </div>
         </div>
@@ -629,28 +700,28 @@ export default function AdminPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-slate-500">新任务会读取最新配置</p>
-          <h2 className="mt-1 text-2xl font-semibold text-slate-950">模型配置</h2>
+          <p className="text-xs text-muted-foreground">新任务会读取最新配置</p>
+          <h2 className="mt-1 text-2xl font-semibold text-foreground">模型配置</h2>
         </div>
-        <Button onClick={handleSaveModels} disabled={modelSaving || modelSettings.some((setting) => !setting.draftValue.trim())} className="bg-slate-950 text-[oklch(0.98_0.003_235)] hover:bg-slate-800">
+        <Button onClick={handleSaveModels} disabled={modelSaving || modelSettings.some((setting) => !setting.draftValue.trim())}>
           {modelSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}保存模型
         </Button>
       </div>
-      <section className="mt-6 overflow-hidden rounded-md border border-slate-200 bg-[oklch(0.978_0.004_235)]">
-        <div className="grid grid-cols-[minmax(180px,0.65fr)_minmax(280px,1fr)_150px] border-b border-slate-200 bg-[oklch(0.945_0.007_235)] px-4 py-2.5 text-[11px] font-medium text-slate-500 max-md:hidden">
+      <section className="glass-panel mt-6 overflow-hidden rounded-2xl">
+        <div className="grid grid-cols-[minmax(180px,0.65fr)_minmax(280px,1fr)_150px] border-b border-border bg-surface px-4 py-2.5 text-[11px] font-medium text-muted-foreground max-md:hidden">
           <span>用途</span><span>模型标识</span><span>更新时间</span>
         </div>
-        <div className="divide-y divide-slate-200">
+        <div className="divide-y divide-border">
           {modelSettings.map((setting) => {
             const meta = MODEL_SETTING_LABELS[setting.key];
             return (
               <label key={setting.key} className="grid grid-cols-[minmax(180px,0.65fr)_minmax(280px,1fr)_150px] items-center gap-4 px-4 py-4 max-md:grid-cols-1 max-md:gap-2">
                 <span>
-                  <span className="block text-sm font-medium text-slate-800">{meta.label}</span>
-                  <span className="mt-1 block text-xs text-slate-500">{meta.description}</span>
+                  <span className="block text-sm font-medium text-foreground">{meta.label}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">{meta.description}</span>
                 </span>
-                <Input value={setting.draftValue} onChange={(event) => patchModelSetting(setting.key, event.target.value)} className="h-9 border-slate-200 bg-[oklch(0.95_0.006_235)] font-mono text-xs shadow-none focus-visible:ring-slate-400" />
-                <span className="text-xs text-slate-500">{setting.updatedAt ? formatTime(setting.updatedAt) : "使用默认值"}</span>
+                <Input value={setting.draftValue} onChange={(event) => patchModelSetting(setting.key, event.target.value)} className="h-9 border-border bg-surface font-mono text-xs shadow-none focus-visible:ring-ring" />
+                <span className="text-xs text-muted-foreground">{setting.updatedAt ? formatTime(setting.updatedAt) : "使用默认值"}</span>
               </label>
             );
           })}
@@ -662,98 +733,175 @@ export default function AdminPage() {
   const renderAccess = () => (
     <div>
       <div>
-        <p className="text-xs text-slate-500">启用 {enabledCount}，共 {entries.length} 条</p>
-        <h2 className="mt-1 text-2xl font-semibold text-slate-950">登录权限</h2>
+        <p className="text-xs text-muted-foreground">启用 {enabledCount}，共 {entries.length} 条</p>
+        <h2 className="mt-1 text-2xl font-semibold text-foreground">登录权限</h2>
       </div>
-      <section className="mt-6 border-y border-slate-200 py-5">
+      <section className="mt-6 border-y border-border py-5">
         <div className="grid gap-2 md:grid-cols-[minmax(220px,1fr)_minmax(220px,1fr)_auto]">
-          <Input type="email" value={newEmail} onChange={(event) => setNewEmail(event.target.value)} placeholder="name@example.com" className="border-slate-200 bg-[oklch(0.95_0.006_235)] shadow-none focus-visible:ring-slate-400" />
-          <Input value={newNote} onChange={(event) => setNewNote(event.target.value)} placeholder="备注，可选" className="border-slate-200 bg-[oklch(0.95_0.006_235)] shadow-none focus-visible:ring-slate-400" />
-          <Button onClick={handleCreate} disabled={creating || !newEmail.trim()} className="bg-slate-950 text-[oklch(0.98_0.003_235)] hover:bg-slate-800">
+          <Input type="email" value={newEmail} onChange={(event) => setNewEmail(event.target.value)} placeholder="name@example.com" className="border-border bg-surface shadow-none focus-visible:ring-ring" />
+          <Input value={newNote} onChange={(event) => setNewNote(event.target.value)} placeholder="备注，可选" className="border-border bg-surface shadow-none focus-visible:ring-ring" />
+          <Button onClick={handleCreate} disabled={creating || !newEmail.trim()}>
             {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}添加邮箱
           </Button>
         </div>
       </section>
-      <section className="mt-5 overflow-hidden rounded-md border border-slate-200 bg-[oklch(0.978_0.004_235)]">
-        <div className="grid grid-cols-[minmax(220px,1fr)_minmax(180px,0.8fr)_100px_140px_92px] border-b border-slate-200 bg-[oklch(0.945_0.007_235)] px-4 py-2.5 text-[11px] font-medium text-slate-500 max-lg:hidden">
+      <section className="glass-panel mt-5 overflow-hidden rounded-2xl">
+        <div className="grid grid-cols-[minmax(220px,1fr)_minmax(180px,0.8fr)_100px_140px_92px] border-b border-border bg-surface px-4 py-2.5 text-[11px] font-medium text-muted-foreground max-lg:hidden">
           <span>邮箱</span><span>备注</span><span>状态</span><span>更新时间</span><span className="text-right">操作</span>
         </div>
-        <div className="divide-y divide-slate-200">
+        <div className="divide-y divide-border">
           {entries.map((entry) => (
             <div key={entry.id} className="grid grid-cols-[minmax(220px,1fr)_minmax(180px,0.8fr)_100px_140px_92px] items-center gap-3 px-4 py-3 max-lg:grid-cols-1">
-              <Input type="email" value={entry.draftEmail} onChange={(event) => patchEntry(entry.id, { draftEmail: event.target.value })} className="h-9 border-slate-200 bg-[oklch(0.95_0.006_235)] shadow-none focus-visible:ring-slate-400" />
-              <Input value={entry.draftNote} onChange={(event) => patchEntry(entry.id, { draftNote: event.target.value })} placeholder="备注" className="h-9 border-slate-200 bg-[oklch(0.95_0.006_235)] shadow-none focus-visible:ring-slate-400" />
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <input type="checkbox" checked={entry.draftEnabled} onChange={(event) => patchEntry(entry.id, { draftEnabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-slate-950" />
+              <Input type="email" value={entry.draftEmail} onChange={(event) => patchEntry(entry.id, { draftEmail: event.target.value })} className="h-9 border-border bg-surface shadow-none focus-visible:ring-ring" />
+              <Input value={entry.draftNote} onChange={(event) => patchEntry(entry.id, { draftNote: event.target.value })} placeholder="备注" className="h-9 border-border bg-surface shadow-none focus-visible:ring-ring" />
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input type="checkbox" checked={entry.draftEnabled} onChange={(event) => patchEntry(entry.id, { draftEnabled: event.target.checked })} className="h-4 w-4 rounded border-input accent-primary" />
                 {entry.draftEnabled ? "启用" : "停用"}
               </label>
-              <span className="text-xs text-slate-500">{formatTime(entry.updatedAt)}</span>
+              <span className="text-xs text-muted-foreground">{formatTime(entry.updatedAt)}</span>
               <div className="flex justify-end gap-1 max-lg:justify-start">
-                <Button variant="ghost" size="icon" onClick={() => void handleSaveEntry(entry)} disabled={entry.saving || entry.deleting || !entry.draftEmail.trim()} title="保存" className="h-8 w-8 text-slate-500 hover:text-slate-950">
+                <Button variant="ghost" size="icon" onClick={() => void handleSaveEntry(entry)} disabled={entry.saving || entry.deleting || !entry.draftEmail.trim()} title="保存" className="h-8 w-8 text-muted-foreground hover:text-foreground">
                   {entry.saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 </Button>
-                <Button variant="ghost" size="icon" onClick={() => void handleDeleteEntry(entry)} disabled={entry.saving || entry.deleting} title="删除" className="h-8 w-8 text-slate-400 hover:text-red-600">
+                <Button variant="ghost" size="icon" onClick={() => void handleDeleteEntry(entry)} disabled={entry.saving || entry.deleting} title="删除" className="h-8 w-8 text-muted-foreground hover:text-destructive">
                   {entry.deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                 </Button>
               </div>
             </div>
           ))}
-          {!entries.length && <div className="py-16 text-center text-sm text-slate-500">还没有白名单记录</div>}
+          {!entries.length && <div className="py-16 text-center text-sm text-muted-foreground">还没有白名单记录</div>}
         </div>
       </section>
     </div>
   );
 
+  const TREND_SETTING_GROUPS: Array<{ id: string; label: string; hint: string }> = [
+    { id: "x", label: "X / Twitter", hint: "至少配置一种即可搜索 X" },
+    { id: "social", label: "社交媒体", hint: "ScrapeCreators 一个 key 解锁多个平台" },
+    { id: "search", label: "搜索与推理", hint: "增强 Web 搜索和深度研究" },
+    { id: "engine", label: "引擎参数", hint: "本地 last30days 项目路径与运行行为" },
+  ];
+
+  const renderTrendEngine = () => (
+    <div>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs text-muted-foreground">last30days 多源数据引擎</p>
+          <h2 className="mt-1 text-2xl font-semibold text-foreground">热点引擎</h2>
+        </div>
+        <Button onClick={handleSaveTrendSettings} disabled={trendSaving}>
+          {trendSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}保存配置
+        </Button>
+      </div>
+
+      <p className="mt-3 max-w-2xl text-xs leading-5 text-muted-foreground">
+        Reddit、Hacker News、Polymarket、GitHub 免费可用。配置以下密钥可解锁 X、TikTok、Instagram 等更多数据源；
+        密钥保存在本地数据库，只在执行研究时注入引擎进程，前端只显示掩码。
+      </p>
+
+      {trendLoading ? (
+        <div className="glass-panel mt-6 flex items-center justify-center rounded-2xl py-16 text-sm text-muted-foreground">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />正在加载配置
+        </div>
+      ) : (
+        <div className="mt-6 space-y-6">
+          {TREND_SETTING_GROUPS.map((group) => {
+            const groupSettings = trendSettings.filter((setting) => setting.group === group.id);
+            if (!groupSettings.length) return null;
+            return (
+              <section key={group.id} className="glass-panel rounded-2xl p-5">
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="hud-label mb-1">{group.label}</div>
+                    <p className="text-xs text-muted-foreground">{group.hint}</p>
+                  </div>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {groupSettings.filter((setting) => setting.configured).length}/{groupSettings.length} 已配置
+                  </span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  {groupSettings.map((setting) => (
+                    <label key={setting.key} className="grid gap-1.5">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">{setting.label}</span>
+                        {setting.configured ? (
+                          <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">已配置</span>
+                        ) : (
+                          <span className="rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] text-muted-foreground">未配置</span>
+                        )}
+                      </span>
+                      <Input
+                        type={setting.secret ? "password" : "text"}
+                        value={setting.draftValue}
+                        onChange={(event) => patchTrendSetting(setting.key, event.target.value)}
+                        placeholder={setting.secret ? (setting.configured ? setting.display : setting.placeholder || "留空则不修改") : setting.display || setting.placeholder || "留空则不修改"}
+                        className="h-9 border-border bg-surface font-mono text-xs shadow-none focus-visible:ring-ring"
+                        autoComplete="off"
+                      />
+                      <span className="text-[11px] leading-4 text-muted-foreground">{setting.description}</span>
+                    </label>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-[oklch(0.965_0.006_235)] text-slate-950">
+    <div className="tech-scene min-h-screen overflow-hidden bg-background text-foreground">
+      <div className="tech-orb left-[15%] top-[-8%] h-96 w-96 bg-cyan-500/12" />
+      <div className="tech-orb right-[8%] top-[40%] h-80 w-80 bg-violet-500/10" style={{ animationDelay: "-7s" }} />
       <div className="mx-auto flex min-h-screen max-w-[1600px]">
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-[oklch(0.87_0.01_235)] bg-[oklch(0.94_0.008_235)] md:flex">
-          <div className="flex h-16 items-center gap-3 border-b border-[oklch(0.87_0.01_235)] px-4">
-            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-950 text-[oklch(0.98_0.003_235)]"><Activity className="h-4 w-4" /></div>
-            <div><div className="text-sm font-semibold">系统管理</div><div className="text-[11px] text-slate-500">运行与权限</div></div>
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface/60 backdrop-blur-xl md:flex">
+          <div className="flex h-16 items-center gap-3 border-b border-border px-4">
+            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary text-primary-foreground"><Activity className="h-4 w-4" /></div>
+            <div><div className="text-sm font-semibold">系统管理</div><div className="text-[11px] text-muted-foreground">运行与权限</div></div>
           </div>
           <nav className="flex-1 space-y-1 p-3" aria-label="管理页面导航">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;
               return (
-                <button key={item.id} type="button" onClick={() => setView(item.id)} className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors ${active ? "bg-[oklch(0.985_0.003_235)] text-slate-950 shadow-sm" : "text-slate-600 hover:bg-[oklch(0.96_0.006_235)] hover:text-slate-950"}`}>
+                <button key={item.id} type="button" onClick={() => setView(item.id)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-all ${active ? "border border-cyan-400/40 bg-primary/10 text-foreground shadow-[0_0_20px_-8px_var(--glow)]" : "border border-transparent text-muted-foreground hover:bg-background hover:text-foreground"}`}>
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0"><span className="block text-sm font-medium">{item.label}</span><span className="block truncate text-[10px] text-slate-500">{item.description}</span></span>
+                  <span className="min-w-0"><span className="block text-sm font-medium">{item.label}</span><span className="block truncate text-[10px] text-muted-foreground">{item.description}</span></span>
                 </button>
               );
             })}
           </nav>
-          <div className="border-t border-[oklch(0.87_0.01_235)] p-3">
-            <div className="truncate px-2 text-xs font-medium text-slate-700">{user?.name}</div>
+          <div className="border-t border-border p-3">
+            <div className="truncate px-2 text-xs font-medium text-foreground">{user?.name}</div>
             <div className="mt-2 grid grid-cols-2 gap-1">
-              <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")} className="justify-start text-slate-600"><ArrowLeft className="h-3.5 w-3.5" />工作台</Button>
-              <Button variant="ghost" size="sm" onClick={handleLogout} className="justify-start text-slate-600"><LogOut className="h-3.5 w-3.5" />退出</Button>
+              <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")} className="justify-start text-muted-foreground"><ArrowLeft className="h-3.5 w-3.5" />工作台</Button>
+              <Button variant="ghost" size="sm" onClick={handleLogout} className="justify-start text-muted-foreground"><LogOut className="h-3.5 w-3.5" />退出</Button>
             </div>
           </div>
         </aside>
 
         <div className="min-w-0 flex-1">
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[oklch(0.87_0.01_235)] bg-[oklch(0.965_0.006_235_/_0.96)] px-4 md:px-7">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur-md md:px-7">
             <div className="flex min-w-0 items-center gap-3">
               <Button variant="ghost" size="icon" onClick={() => router.push("/dashboard")} className="h-8 w-8 md:hidden" title="返回工作台"><ArrowLeft className="h-4 w-4" /></Button>
-              <div className="min-w-0"><div className="truncate text-sm font-semibold">{currentNav.label}</div><div className="truncate text-[11px] text-slate-500">{currentNav.description}</div></div>
+              <div className="min-w-0"><div className="truncate text-sm font-semibold">{currentNav.label}</div><div className="truncate text-[11px] text-muted-foreground">{currentNav.description}</div></div>
             </div>
-            <Button variant="outline" size="sm" onClick={refreshCurrent} disabled={operationsLoading || entriesLoading || modelsLoading} className="border-slate-200 bg-[oklch(0.98_0.003_235)]">
-              <RefreshCw className={`h-3.5 w-3.5 ${(operationsLoading || entriesLoading || modelsLoading) ? "animate-spin" : ""}`} />刷新
+            <Button variant="outline" size="sm" onClick={refreshCurrent} disabled={operationsLoading || entriesLoading || modelsLoading || trendLoading} className="border-border bg-card">
+              <RefreshCw className={`h-3.5 w-3.5 ${(operationsLoading || entriesLoading || modelsLoading || trendLoading) ? "animate-spin" : ""}`} />刷新
             </Button>
           </header>
 
-          <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 py-2 md:hidden" aria-label="移动端管理导航">
+          <nav className="flex gap-1 overflow-x-auto border-b border-border px-3 py-2 md:hidden" aria-label="移动端管理导航">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              return <button key={item.id} type="button" onClick={() => setView(item.id)} className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium ${view === item.id ? "bg-slate-950 text-[oklch(0.98_0.003_235)]" : "text-slate-600"}`}><Icon className="h-3.5 w-3.5" />{item.label}</button>;
+              return <button key={item.id} type="button" onClick={() => setView(item.id)} className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium ${view === item.id ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}><Icon className="h-3.5 w-3.5" />{item.label}</button>;
             })}
           </nav>
 
           <main className="px-4 py-6 md:px-7 md:py-8">
             {(message || error) && (
-              <div className={`mb-5 flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm ${error ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
+              <div className={`mb-5 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${error ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-300" : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300"}`}>
                 <span className="flex items-center gap-2">{error ? <AlertTriangle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}{error || message}</span>
                 <button type="button" onClick={() => { setMessage(""); setError(""); }} className="text-xs opacity-70 hover:opacity-100">关闭</button>
               </div>
@@ -762,6 +910,7 @@ export default function AdminPage() {
             {view === "operations" && renderOperations()}
             {view === "models" && renderModels()}
             {view === "access" && renderAccess()}
+            {view === "trend-engine" && renderTrendEngine()}
           </main>
         </div>
       </div>

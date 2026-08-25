@@ -7,48 +7,227 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* Light "ice" palette */
+    --background: 220 25% 96%;
+    --foreground: 222 40% 10%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 222 40% 10%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
+    --popover-foreground: 222 40% 10%;
+    --primary: 189 90% 42%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 217 30% 92%;
+    --secondary-foreground: 222 40% 12%;
+    --muted: 217 30% 92%;
+    --muted-foreground: 220 12% 42%;
+    --accent: 217 30% 91%;
+    --accent-foreground: 222 40% 12%;
+    --destructive: 0 78% 52%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 220 18% 86%;
+    --input: 220 18% 84%;
+    --ring: 189 90% 42%;
+    --radius: 0.55rem;
+
+    /* Extended surface tokens */
+    --wall: #eef2f7;
+    --surface: #f6f8fb;
+    --content: #fdfdfe;
+    --line: rgba(15, 23, 42, 0.08);
+    --line-strong: rgba(15, 23, 42, 0.15);
+    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 32px -16px rgba(15, 23, 42, 0.15);
+    --card-shadow-hover: 0 2px 8px rgba(34, 211, 238, 0.15), 0 20px 48px -20px rgba(15, 23, 42, 0.25);
+    --glow: rgba(6, 182, 212, 0.35);
+    color-scheme: light;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    /* Dark "deep space" palette */
+    --background: 222 45% 4%;
+    --foreground: 213 30% 92%;
+    --card: 222 38% 7%;
+    --card-foreground: 213 30% 92%;
+    --popover: 222 38% 7%;
+    --popover-foreground: 213 30% 92%;
+    --primary: 189 92% 50%;
+    --primary-foreground: 222 45% 4%;
+    --secondary: 220 30% 12%;
+    --secondary-foreground: 213 25% 88%;
+    --muted: 220 30% 12%;
+    --muted-foreground: 217 15% 58%;
+    --accent: 220 32% 14%;
+    --accent-foreground: 213 25% 88%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 217 25% 16%;
+    --input: 217 25% 18%;
+    --ring: 189 92% 50%;
+
+    --wall: #070a11;
+    --surface: #0c1018;
+    --content: #10151f;
+    --line: rgba(148, 163, 184, 0.09);
+    --line-strong: rgba(148, 163, 184, 0.18);
+    --card-shadow: 0 0 0 1px rgba(34, 211, 238, 0.06), 0 8px 32px -12px rgba(0, 0, 0, 0.6);
+    --card-shadow-hover: 0 0 0 1px rgba(34, 211, 238, 0.22), 0 0 32px -4px rgba(34, 211, 238, 0.18), 0 24px 48px -20px rgba(0, 0, 0, 0.7);
+    --glow: rgba(34, 211, 238, 0.45);
+    color-scheme: dark;
+  }
+}
+
+@layer components {
+  /* Deep-space ambient background */
+  .tech-scene {
+    position: relative;
+    background-color: hsl(var(--background));
+    background-image:
+      radial-gradient(ellipse 80% 50% at 20% -10%, rgba(34, 211, 238, 0.12), transparent 60%),
+      radial-gradient(ellipse 60% 40% at 90% 10%, rgba(139, 92, 246, 0.09), transparent 65%),
+      radial-gradient(ellipse 70% 50% at 50% 110%, rgba(34, 211, 238, 0.07), transparent 60%);
+  }
+
+  .tech-scene::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, var(--line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+    background-size: 52px 52px;
+    mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, black 20%, transparent 80%);
+    -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, black 20%, transparent 80%);
+  }
+
+  /* Floating aurora orbs */
+  .tech-orb {
+    position: absolute;
+    border-radius: 9999px;
+    filter: blur(90px);
+    pointer-events: none;
+    animation: orb-drift 18s ease-in-out infinite alternate;
+  }
+
+  /* Glass panel with glow edge */
+  .glass-panel {
+    position: relative;
+    border: 1px solid var(--line-strong);
+    background: color-mix(in srgb, hsl(var(--card)) 82%, transparent);
+    backdrop-filter: blur(14px);
+    box-shadow: var(--card-shadow);
+  }
+
+  .glass-panel:hover {
+    box-shadow: var(--card-shadow-hover);
+  }
+
+  /* HUD-style uppercase micro label */
+  .hud-label {
+    font-size: 0.625rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: hsl(var(--muted-foreground));
+  }
+
+  /* Glowing primary button */
+  .glow-button {
+    box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.4), 0 0 24px -4px var(--glow);
+    transition: box-shadow 200ms ease, transform 200ms ease;
+  }
+
+  .glow-button:hover {
+    box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.7), 0 0 40px -4px var(--glow);
+  }
+
+  /* Corner brackets decoration */
+  .corner-frame {
+    position: relative;
+  }
+
+  .corner-frame::before,
+  .corner-frame::after {
+    content: "";
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    border-color: rgba(34, 211, 238, 0.55);
+    pointer-events: none;
+  }
+
+  .corner-frame::before {
+    top: -1px;
+    left: -1px;
+    border-top: 1.5px solid;
+    border-left: 1.5px solid;
+  }
+
+  .corner-frame::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom: 1.5px solid;
+    border-right: 1.5px solid;
+  }
+
+  /* Animated status dot */
+  .pulse-dot {
+    position: relative;
+  }
+
+  .pulse-dot::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 9999px;
+    border: 1px solid currentColor;
+    opacity: 0.6;
+    animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  .scan-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.6), transparent);
+    animation: scan-move 4s linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes orb-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(40px, -30px, 0) scale(1.15);
+  }
+}
+
+@keyframes pulse-ring {
+  0%, 100% {
+    transform: scale(0.8);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+@keyframes scan-move {
+  0% {
+    top: 0%;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    top: 100%;
+    opacity: 0;
   }
 }
 
@@ -59,6 +238,11 @@
   body {
     @apply bg-background text-foreground;
     font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  ::selection {
+    background: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
   }
 
   /* tldraw requires specific CSS handling */
