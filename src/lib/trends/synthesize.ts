@@ -68,17 +68,3 @@ export async function synthesizeTrendCards(report: TrendReport): Promise<Synthes
     return fallback;
   }
 }
-
-export function buildDirectTrendCards(report: TrendReport): SynthesizedCard[] {
-  return report.items.map((item, index) => {
-    const sourceLabel = item.sources[0] ? `${item.sources[0]} · ` : "";
-    return {
-      index,
-      title: item.title,
-      summary: item.summary,
-      whyHot: item.momentum
-        ? `${sourceLabel}${item.momentum} · 速度 ${Math.round(item.velocityScore ?? 0)} · 热度 ${Math.round(item.engagementTotal)}`
-        : `${sourceLabel}速度 ${Math.round(item.velocityScore ?? 0)} · 热度 ${Math.round(item.engagementTotal)}`,
-    };
-  });
-}

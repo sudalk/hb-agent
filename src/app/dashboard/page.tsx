@@ -380,8 +380,53 @@ export default function DashboardPage() {
                 {creatingNote ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 笔记
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => router.push("/image-workshop")}
+                className="h-10 shrink-0 border-cyan-400/50 bg-cyan-400/10 text-cyan-700 shadow-[0_0_24px_-12px_var(--glow)] hover:bg-cyan-400/20 hover:text-cyan-900 dark:text-cyan-100 dark:hover:text-white"
+              >
+                <Images className="h-4 w-4" />
+                图作坊
+              </Button>
             </div>
           </div>
+        </section>
+
+        <section className="mt-8 grid gap-3 md:grid-cols-[1.2fr_1fr]">
+          <button
+            type="button"
+            onClick={() => router.push("/image-workshop")}
+            className="corner-frame group relative overflow-hidden rounded-2xl border border-cyan-400/35 bg-[radial-gradient(circle_at_20%_20%,rgba(34,211,238,0.20),transparent_32%),linear-gradient(135deg,rgba(15,23,42,0.96),rgba(8,47,73,0.92))] p-5 text-left text-white shadow-[0_24px_70px_-34px_rgba(8,145,178,0.75)] transition-transform hover:-translate-y-0.5"
+          >
+            <div className="absolute right-4 top-4 h-20 w-20 rounded-full border border-cyan-300/20" />
+            <div className="absolute right-10 top-10 h-24 w-24 rounded-full border border-cyan-300/10" />
+            <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.28em] text-cyan-200">
+              <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" />
+              Image Workshop
+            </div>
+            <h2 className="mt-4 text-xl font-semibold tracking-tight">新建图作坊任务</h2>
+            <p className="mt-2 max-w-lg text-sm leading-6 text-cyan-50/80">
+              进入文生图、图片编辑、多图融合和组图生成，不需要先有历史任务。
+            </p>
+            <span className="mt-5 inline-flex items-center gap-2 rounded-full bg-cyan-300 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-transform group-hover:translate-x-1">
+              立即创建
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push("/trends")}
+            className="group rounded-2xl border border-amber-300/35 bg-[linear-gradient(135deg,rgba(15,23,42,0.94),rgba(69,26,3,0.90))] p-5 text-left text-white shadow-[0_24px_70px_-40px_rgba(245,158,11,0.7)] transition-transform hover:-translate-y-0.5"
+          >
+            <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.28em] text-amber-200">
+              <Flame className="h-3.5 w-3.5" />
+              Trend Radar
+            </div>
+            <h2 className="mt-4 text-lg font-semibold tracking-tight">热点雷达</h2>
+            <p className="mt-2 text-sm leading-6 text-amber-50/75">
+              快速扫描趋势流，深度研究留给 Agent。
+            </p>
+          </button>
         </section>
 
         <section className="mt-10 flex flex-wrap items-center gap-3 border-b border-border pb-5">
@@ -428,6 +473,15 @@ export default function DashboardPage() {
             <p className="mt-1 text-xs text-muted-foreground">
               {keyword || category !== "all" ? "换个关键词或切换分类试试。" : "创建第一个画板，开始组织你的上下文。"}
             </p>
+            {category === "image-workshop" ? (
+              <Button
+                onClick={() => router.push("/image-workshop")}
+                className="glow-button mt-5 rounded-xl"
+              >
+                <Images className="h-4 w-4" />
+                新建图作坊任务
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

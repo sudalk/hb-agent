@@ -1,6 +1,5 @@
-import { runTrendResearch } from "./engine";
-import { buildDirectTrendCards, synthesizeTrendCards } from "./synthesize";
-import type { TrendFeedItemDTO, TrendRunMode } from "./types";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
+import type { SynthesizedCard, TrendFeedItemDTO, TrendReport, TrendRunMode } from "./types";
 
 async function getPrisma() {
   const { prisma } = await import("@/lib/db/client");
@@ -15,6 +14,20 @@ function parseJson<T>(value: string, fallback: T): T {
   }
 }
 
+function buildDirectTrendCards(report: TrendReport): SynthesizedCard[] {
+  return report.items.map((item, index) => {
+    const sourceLabel = item.sources[0] ? `${item.sources[0]} · ` : "";
+    return {
+      index,
+      title: item.title,
+      summary: item.summary,
+      whyHot: item.momentum
+        ? `${sourceLabel}${item.momentum} · 速度 ${Math.round(item.velocityScore ?? 0)} · 热度 ${Math.round(item.engagementTotal)}`
+        : `${sourceLabel}速度 ${Math.round(item.velocityScore ?? 0)} · 热度 ${Math.round(item.engagementTotal)}`,
+    };
+  });
+}
+
 export async function runTrendPipeline(
   ownerId: string,
   mode: TrendRunMode,
@@ -26,10 +39,16 @@ export async function runTrendPipeline(
   });
 
   try {
-    const report = await runTrendResearch(mode, topic);
+    const report =
+      mode === "discover"
+        ? await import("./direct").then(({ runDirectTrendSearch }) => runDirectTrendSearch(topic))
+        : await import("./engine").then(({ runTrendResearch }) => runTrendResearch(mode, topic));
     // Topic mode keeps the Agent synthesis pass; discovery is direct retrieval
     // so hot items appear as soon as the source listings are fetched.
-    const cards = mode === "discover" ? buildDirectTrendCards(report) : await synthesizeTrendCards(report);
+    const cards =
+      mode === "discover"
+        ? buildDirectTrendCards(report)
+        : await import("./synthesize").then(({ synthesizeTrendCards }) => synthesizeTrendCards(report));
 
     await db.trendFeedItem.createMany({
       data: report.items.map((item, index) => {
@@ -148,7 +167,11 @@ export async function refreshTrendSubscription(ownerId: string, id: string) {
   const subscription = await db.trendSubscription.findFirst({ where: { id, ownerId } });
   if (!subscription) throw new Error("订阅不存在");
 
-  const result = await runTrendPipeline(ownerId, subscription.mode as TrendRunMode, subscription.topic);
+  const mode =
+    getCloudflareEnv() && subscription.mode === "topic"
+      ? "discover"
+      : subscription.mode as TrendRunMode;
+  const result = await runTrendPipeline(ownerId, mode, subscription.topic);
   await db.trendSubscription.update({
     where: { id },
     data: { lastRunAt: new Date() },

@@ -1,13 +1,12 @@
-import { execFile } from "node:child_process";
-import path from "node:path";
-import { promisify } from "node:util";
+import { getCloudflareEnv } from "@/lib/cloudflare/env";
 import { buildTrendEngineEnv, getTrendEngineSettings } from "./settings";
 import type { TrendEngagementMap, TrendItem, TrendReport } from "./types";
 
-const execFileAsync = promisify(execFile);
-
 const DEFAULT_SKILL_DIR = "/Users/likang/geminicode/xy/last30days-skill";
 const DIRECT_WINDOW_DAYS = 7;
+const X_BEARER_TOKEN =
+  "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+const X_SEARCH_ENDPOINT = "https://x.com/i/api/graphql/hyPfJYJ_XAtDYoslQc-Rgg/SearchTimeline";
 
 const SOURCE_WEIGHTS: Record<string, number> = {
   x: 1.45,
@@ -33,6 +32,17 @@ interface RssItem {
   newsUrl?: string;
 }
 
+interface XTweet {
+  id?: string;
+  text?: string;
+  createdAt?: string;
+  replyCount?: number;
+  retweetCount?: number;
+  quoteCount?: number;
+  likeCount?: number;
+  author?: { username?: string };
+}
+
 function sourceWeight(source: string): number {
   return SOURCE_WEIGHTS[source] ?? 1;
 }
@@ -41,6 +51,24 @@ function engagementTotal(map: TrendEngagementMap): number {
   return Object.values(map)
     .flatMap((counters) => Object.values(counters))
     .reduce((sum, value) => sum + value, 0);
+}
+
+function compactNumber(value: string | undefined): number {
+  if (!value) return 0;
+  const normalized = value.replace(/,/g, "").trim().toUpperCase();
+  const match = normalized.match(/([\d.]+)\s*([KMB])?/);
+  if (!match) return 0;
+  const base = Number(match[1]);
+  if (!Number.isFinite(base)) return 0;
+  const unit = match[2];
+  if (unit === "B") return base * 1_000_000_000;
+  if (unit === "M") return base * 1_000_000;
+  if (unit === "K") return base * 1_000;
+  return base;
+}
+
+function stripHtml(value: string): string {
+  return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function isoDate(value: string | undefined | null): string | null {
@@ -94,17 +122,26 @@ async function fetchText(url: string, timeoutMs = 8000): Promise<string> {
   return response.text();
 }
 
+async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 10_000): Promise<T> {
+  const response = await fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json() as Promise<T>;
+}
+
 async function fetchGoogleTrends(keyword: string): Promise<SourceResult> {
   if (keyword) return { source: "google_trends", items: [], status: "skipped" };
   const xml = await fetchText("https://trends.google.com/trending/rss?geo=US");
   const items = rssItems(xml).slice(0, 15).map((entry, index) => {
-    const traffic = Number(entry.approxTraffic?.match(/\d+/)?.[0] ?? 0);
+    const traffic = compactNumber(entry.approxTraffic);
     const newsTitle = entry.newsTitle || entry.title;
     return {
       kind: "topic" as const,
       rank: index + 1,
       title: newsTitle || entry.title,
-      summary: entry.description || newsTitle,
+      summary: stripHtml(entry.description) || newsTitle,
       sources: ["google_trends"],
       url: entry.newsUrl || entry.link || null,
       engagement: { google_trends: { searches: traffic } },
@@ -127,7 +164,7 @@ async function fetchGoogleNews(keyword: string): Promise<SourceResult> {
     kind: "topic" as const,
     rank: index + 1,
     title: entry.title,
-    summary: entry.description || entry.title,
+    summary: stripHtml(entry.description) || entry.title,
     sources: ["google_news"],
     url: entry.link || null,
     engagement: { google_news: { articles: 1 } },
@@ -179,55 +216,197 @@ async function fetchHackerNews(keyword: string): Promise<SourceResult> {
   return { source: "hackernews", items, status: items.length ? "ok" : "no-results" };
 }
 
-async function fetchX(keyword: string, skillDir: string, env: Record<string, string>): Promise<SourceResult> {
-  const script = path.join(skillDir, "skills/last30days/scripts/lib/vendor/bird-search/bird-search.mjs");
+function xQuery(keyword: string): string {
   const since = new Date(Date.now() - DIRECT_WINDOW_DAYS * 24 * 60 * 60 * 1000)
     .toISOString()
     .slice(0, 10);
-  const query = keyword ? `${keyword} since:${since}` : `breaking min_faves:500 since:${since}`;
+  return keyword ? `${keyword} since:${since}` : `breaking min_faves:500 since:${since}`;
+}
+
+function xFeatures(): Record<string, boolean> {
+  return {
+    rweb_video_screen_enabled: false,
+    rweb_cashtags_enabled: true,
+    profile_label_improvements_pcf_label_in_post_enabled: true,
+    responsive_web_profile_redirect_enabled: true,
+    rweb_tipjar_consumption_enabled: false,
+    verified_phone_label_enabled: false,
+    creator_subscriptions_tweet_preview_api_enabled: true,
+    responsive_web_graphql_timeline_navigation_enabled: true,
+    premium_content_api_read_enabled: false,
+    communities_web_enable_tweet_community_results_fetch: true,
+    c9s_tweet_anatomy_moderator_badge_enabled: true,
+    responsive_web_grok_analyze_button_fetch_trends_enabled: false,
+    responsive_web_grok_analyze_post_followups_enabled: true,
+    rweb_cashtags_composer_attachment_enabled: true,
+    responsive_web_jetfuel_frame: true,
+    responsive_web_grok_share_attachment_enabled: true,
+    responsive_web_grok_annotations_enabled: true,
+    articles_preview_enabled: true,
+    responsive_web_edit_tweet_api_enabled: true,
+    rweb_conversational_replies_downvote_enabled: false,
+    graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
+    view_counts_everywhere_api_enabled: true,
+    longform_notetweets_consumption_enabled: true,
+    responsive_web_twitter_article_tweet_consumption_enabled: true,
+    content_disclosure_indicator_enabled: true,
+    content_disclosure_ai_generated_indicator_enabled: true,
+    responsive_web_grok_show_grok_translated_post: true,
+    responsive_web_grok_analysis_button_from_backend: true,
+    post_ctas_fetch_enabled: false,
+    freedom_of_speech_not_reach_fetch_enabled: true,
+    standardized_nudges_misinfo: true,
+    tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+    longform_notetweets_rich_text_read_enabled: true,
+    longform_notetweets_inline_media_enabled: false,
+    responsive_web_grok_image_annotation_enabled: true,
+    responsive_web_grok_imagine_annotation_enabled: true,
+    responsive_web_grok_community_note_auto_translation_is_enabled: true,
+    responsive_web_enhance_cards_enabled: false,
+  };
+}
+
+function collectXTweets(node: unknown, output: XTweet[], seen: Set<string>): void {
+  if (!node || typeof node !== "object") return;
+  const record = node as Record<string, unknown>;
+  const legacy = record.legacy as Record<string, unknown> | undefined;
+  const id = typeof record.rest_id === "string" ? record.rest_id : undefined;
+  const text = typeof legacy?.full_text === "string" ? legacy.full_text : undefined;
+
+  if (id && text && !seen.has(id)) {
+    const core = record.core as Record<string, unknown> | undefined;
+    const userResults = core?.user_results as Record<string, unknown> | undefined;
+    const userResult = userResults?.result as Record<string, unknown> | undefined;
+    const userLegacy = userResult?.legacy as Record<string, unknown> | undefined;
+    output.push({
+      id,
+      text,
+      createdAt: typeof legacy?.created_at === "string" ? legacy.created_at : undefined,
+      replyCount: typeof legacy?.reply_count === "number" ? legacy.reply_count : 0,
+      retweetCount: typeof legacy?.retweet_count === "number" ? legacy.retweet_count : 0,
+      quoteCount: typeof legacy?.quote_count === "number" ? legacy.quote_count : 0,
+      likeCount: typeof legacy?.favorite_count === "number" ? legacy.favorite_count : 0,
+      author: {
+        username: typeof userLegacy?.screen_name === "string" ? userLegacy.screen_name : undefined,
+      },
+    });
+    seen.add(id);
+  }
+
+  for (const value of Object.values(record)) {
+    if (Array.isArray(value)) {
+      for (const entry of value) collectXTweets(entry, output, seen);
+    } else if (value && typeof value === "object") {
+      collectXTweets(value, output, seen);
+    }
+  }
+}
+
+function xItemsFromTweets(tweets: XTweet[]): TrendItem[] {
+  return tweets.slice(0, 15).map((tweet, index) => {
+    const engagement = {
+      x: {
+        likes: tweet.likeCount ?? 0,
+        replies: tweet.replyCount ?? 0,
+        reposts: tweet.retweetCount ?? 0,
+        quotes: tweet.quoteCount ?? 0,
+      },
+    };
+    const title = (tweet.text ?? "").split("\n")[0]?.slice(0, 90) || "X post";
+    return {
+      kind: "topic" as const,
+      rank: index + 1,
+      title,
+      summary: tweet.text ?? "",
+      sources: ["x"],
+      url: tweet.id && tweet.author?.username ? `https://x.com/${tweet.author.username}/status/${tweet.id}` : null,
+      engagement,
+      engagementTotal: engagementTotal(engagement),
+      momentum: "new-this-day",
+      velocityScore: engagementTotal(engagement),
+      score: null,
+      publishedAt: isoDate(tweet.createdAt),
+    };
+  });
+}
+
+function configuredValue(settings: Record<string, string>, key: string, envName: string): string {
+  const cfEnv = getCloudflareEnv() as Record<string, string | undefined> | null;
+  return settings[key]?.trim() || process.env[envName]?.trim() || cfEnv?.[envName]?.trim() || "";
+}
+
+async function fetchXWeb(keyword: string, settings: Record<string, string>): Promise<SourceResult> {
+  const authToken = configuredValue(settings, "x_auth_token", "AUTH_TOKEN");
+  const ct0 = configuredValue(settings, "x_ct0", "CT0");
+  if (!authToken || !ct0) return { source: "x", items: [], status: "skipped" };
+
+  const variables = {
+    rawQuery: xQuery(keyword),
+    count: 20,
+    querySource: "typed_query",
+    product: "Top",
+    withGrokTranslatedBio: true,
+    withQuickPromoteEligibilityTweetFields: false,
+  };
+  const url = `${X_SEARCH_ENDPOINT}?variables=${encodeURIComponent(JSON.stringify(variables))}&features=${encodeURIComponent(JSON.stringify(xFeatures()))}`;
+  const payload = await fetchJson<unknown>(
+    url,
+    {
+      headers: {
+        authorization: `Bearer ${X_BEARER_TOKEN}`,
+        "content-type": "application/json",
+        "x-csrf-token": ct0,
+        "x-twitter-active-user": "yes",
+        "x-twitter-auth-type": "OAuth2Session",
+        "x-twitter-client-language": "zh-cn",
+        referer: `https://x.com/search?q=${encodeURIComponent(variables.rawQuery)}&src=typed_query`,
+        cookie: `auth_token=${authToken}; ct0=${ct0}`,
+        "user-agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+      },
+    },
+    12_000,
+  );
+  const tweets: XTweet[] = [];
+  collectXTweets(payload, tweets, new Set());
+  const items = xItemsFromTweets(tweets);
+  return { source: "x", items, status: items.length ? "ok" : "no-results" };
+}
+
+async function fetchXLocal(keyword: string, skillDir: string, env: Record<string, string>): Promise<SourceResult> {
+  const [{ execFile }, path, { promisify }] = await Promise.all([
+    import("node:child_process"),
+    import("node:path"),
+    import("node:util"),
+  ]);
+  const execFileAsync = promisify(execFile);
+  const script = path.join(skillDir, "skills/last30days/scripts/lib/vendor/bird-search/bird-search.mjs");
+  const query = xQuery(keyword);
   try {
     const { stdout } = await execFileAsync("node", [script, query, "--count", "15", "--json"], {
       timeout: 12000,
       maxBuffer: 4 * 1024 * 1024,
       env: { ...process.env, ...env, BIRD_DISABLE_BROWSER_COOKIES: "1" },
     });
-    const tweets = JSON.parse(stdout) as Array<{
-      id?: string;
-      text?: string;
-      createdAt?: string;
-      replyCount?: number;
-      retweetCount?: number;
-      likeCount?: number;
-      author?: { username?: string };
-    }>;
-    const items = tweets.map((tweet, index) => {
-      const engagement = {
-        x: {
-          likes: tweet.likeCount ?? 0,
-          replies: tweet.replyCount ?? 0,
-          reposts: tweet.retweetCount ?? 0,
-        },
-      };
-      const title = (tweet.text ?? "").split("\n")[0]?.slice(0, 90) || "X post";
-      return {
-        kind: "topic" as const,
-        rank: index + 1,
-        title,
-        summary: tweet.text ?? "",
-        sources: ["x"],
-        url: tweet.id && tweet.author?.username ? `https://x.com/${tweet.author.username}/status/${tweet.id}` : null,
-        engagement,
-        engagementTotal: engagementTotal(engagement),
-        momentum: "new-this-day",
-        velocityScore: engagementTotal(engagement),
-        score: null,
-        publishedAt: isoDate(tweet.createdAt),
-      };
-    });
+    const items = xItemsFromTweets(JSON.parse(stdout) as XTweet[]);
     return { source: "x", items, status: items.length ? "ok" : "no-results" };
   } catch {
     return { source: "x", items: [], status: "error" };
   }
+}
+
+async function fetchX(keyword: string, settings: Record<string, string>, env: Record<string, string>): Promise<SourceResult> {
+  if (configuredValue(settings, "x_auth_token", "AUTH_TOKEN") && configuredValue(settings, "x_ct0", "CT0")) {
+    try {
+      return await fetchXWeb(keyword, settings);
+    } catch {
+      if (getCloudflareEnv()) return { source: "x", items: [], status: "error" };
+    }
+  }
+
+  if (getCloudflareEnv()) return { source: "x", items: [], status: "skipped" };
+  const skillDir = settings.trends_skill_dir?.trim() || DEFAULT_SKILL_DIR;
+  return fetchXLocal(keyword, skillDir, env);
 }
 
 function mergeAndRank(results: SourceResult[]): TrendItem[] {
@@ -248,11 +427,10 @@ function mergeAndRank(results: SourceResult[]): TrendItem[] {
 export async function runDirectTrendSearch(topic: string): Promise<TrendReport> {
   const keyword = topic.trim();
   const settings = await getTrendEngineSettings();
-  const skillDir = settings.trends_skill_dir?.trim() || DEFAULT_SKILL_DIR;
   const env = await buildTrendEngineEnv();
 
   const settled = await Promise.allSettled([
-    fetchX(keyword, skillDir, env),
+    fetchX(keyword, settings, env),
     fetchGoogleTrends(keyword),
     fetchGoogleNews(keyword),
     fetchHackerNews(keyword),

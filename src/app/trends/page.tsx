@@ -62,10 +62,10 @@ const SOURCE_META: Record<string, { label: string; icon: typeof Globe; color: st
   github: { label: "GitHub", icon: Github, color: "text-foreground" },
   polymarket: { label: "Polymarket", icon: TrendingUp, color: "text-emerald-300" },
   digg: { label: "Digg", icon: Globe, color: "text-yellow-300" },
-  google_trends: { label: "Google Trends", icon: TrendingUp, color: "text-red-400" },
-  google_news: { label: "Google News", icon: Newspaper, color: "text-blue-400" },
-  grounding: { label: "Web", icon: Globe, color: "text-muted-foreground" },
-  web: { label: "Web", icon: Globe, color: "text-muted-foreground" },
+  google_trends: { label: "Google Trends", icon: TrendingUp, color: "text-red-300" },
+  google_news: { label: "Google News", icon: Newspaper, color: "text-blue-300" },
+  grounding: { label: "Web", icon: Globe, color: "text-slate-200" },
+  web: { label: "Web", icon: Globe, color: "text-slate-200" },
 };
 
 function sourceMeta(source: string) {
@@ -155,7 +155,7 @@ export default function TrendsPage() {
       const resp = await fetch("/api/trends/subscriptions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: newSubscription.trim(), mode: "topic" }),
+        body: JSON.stringify({ topic: newSubscription.trim(), mode: "discover" }),
       });
       const result = await resp.json();
       if (result.ok) {
@@ -204,7 +204,7 @@ export default function TrendsPage() {
 
   if (loading) {
     return (
-      <div className="tech-scene flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
+      <div className="trend-radar-scene tech-scene flex min-h-dvh items-center justify-center bg-background text-sm text-slate-200">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
         正在启动热点雷达
       </div>
@@ -212,9 +212,9 @@ export default function TrendsPage() {
   }
 
   return (
-    <div className="tech-scene min-h-dvh overflow-hidden bg-background text-foreground">
-      <div className="tech-orb left-[5%] top-[-8%] h-96 w-96 bg-cyan-500/15" />
-      <div className="tech-orb right-[-5%] top-[25%] h-80 w-80 bg-violet-500/12" style={{ animationDelay: "-8s" }} />
+    <div className="trend-radar-scene tech-scene min-h-dvh overflow-hidden bg-background text-foreground">
+      <div className="tech-orb left-[5%] top-[-8%] h-96 w-96 bg-orange-500/20" />
+      <div className="tech-orb right-[-5%] top-[25%] h-80 w-80 bg-cyan-500/20" style={{ animationDelay: "-8s" }} />
 
       <header className="sticky top-0 z-40 border-b border-border bg-background/70 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-5">
@@ -227,12 +227,12 @@ export default function TrendsPage() {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-semibold tracking-tight">热点雷达</div>
-              <div className="hud-label mt-0.5">TREND RADAR · AGENT SEARCH</div>
+              <div className="hud-label mt-0.5 text-cyan-100/75">TREND RADAR · DIRECT SEARCH</div>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="hud-label hidden items-center gap-1.5 sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 text-cyan-400 pulse-dot" />
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 text-emerald-300 pulse-dot" />
               ENGINE ONLINE
             </span>
             <ThemeToggle />
@@ -243,7 +243,7 @@ export default function TrendsPage() {
       <main className="relative z-10 mx-auto grid max-w-6xl gap-6 px-5 pb-20 pt-8 lg:grid-cols-[240px_1fr_280px]">
         <aside className="hidden lg:block">
           <nav className="sticky top-20 space-y-1">
-            <div className="hud-label mb-3 px-3">NAVIGATION</div>
+            <div className="hud-label mb-3 px-3 text-cyan-100/75">NAVIGATION</div>
             {[
               { label: "热点流", icon: Flame, active: true },
               { label: "我的订阅", icon: Bell, active: false },
@@ -255,8 +255,8 @@ export default function TrendsPage() {
                 onClick={() => item.label === "工作台" && router.push("/dashboard")}
                 className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
                   item.active
-                    ? "border border-cyan-400/40 bg-primary/10 text-foreground shadow-[0_0_20px_-8px_var(--glow)]"
-                    : "border border-transparent text-muted-foreground hover:bg-surface hover:text-foreground"
+                    ? "border border-orange-300/50 bg-orange-300/15 text-orange-50 shadow-[0_0_20px_-8px_rgba(251,146,60,0.85)]"
+                    : "border border-transparent text-slate-300 hover:bg-surface hover:text-white"
                 }`}
               >
                 <item.icon className="h-4 w-4" />
@@ -265,7 +265,7 @@ export default function TrendsPage() {
             ))}
 
             <div className="mt-8">
-              <div className="hud-label mb-3 px-3">QUICK DOMAINS</div>
+              <div className="hud-label mb-3 px-3 text-cyan-100/75">QUICK DOMAINS</div>
               {["AI agents", "AI coding", "Crypto", "Startups"].map((domain) => (
                 <button
                   key={domain}
@@ -275,7 +275,7 @@ export default function TrendsPage() {
                     void runResearch("discover");
                   }}
                   disabled={running !== null}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-50"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-surface hover:text-white disabled:opacity-50"
                 >
                   <Zap className="h-3 w-3 text-cyan-300" />
                   {domain}
@@ -288,8 +288,8 @@ export default function TrendsPage() {
         <section className="min-w-0">
           <div className="glass-panel corner-frame rounded-2xl p-5">
             <div className="hud-label mb-3 flex items-center gap-2">
-              <Search className="h-3.5 w-3.5 text-cyan-300" />
-              AGENT SEARCH
+              <Search className="h-3.5 w-3.5 text-orange-300" />
+              HOTSPOT SEARCH
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
               <Input
@@ -299,14 +299,14 @@ export default function TrendsPage() {
                   if (event.key === "Enter" && !running) void runResearch("topic");
                 }}
                 placeholder="研究任何话题、人物、公司…（发现模式可留空）"
-                className="h-11 flex-1 rounded-xl border-border bg-surface/80 shadow-none transition-shadow focus-visible:shadow-[0_0_0_1px_rgba(34,211,238,0.5),0_0_24px_-6px_var(--glow)]"
+                className="h-11 flex-1 rounded-xl border-cyan-200/25 bg-slate-950/60 text-slate-50 shadow-none placeholder:text-slate-400 transition-shadow focus-visible:shadow-[0_0_0_1px_rgba(251,146,60,0.6),0_0_24px_-6px_rgba(251,146,60,0.8)]"
                 disabled={running !== null}
               />
               <div className="flex gap-2">
                 <Button
                   onClick={() => void runResearch("topic")}
                   disabled={running !== null}
-                  className="glow-button h-11 rounded-xl"
+                  className="h-11 rounded-xl border border-cyan-200/30 bg-slate-100 text-slate-950 shadow-[0_0_30px_-12px_rgba(226,232,240,0.7)] hover:bg-white"
                 >
                   {running === "topic" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                   深度研究
@@ -315,7 +315,7 @@ export default function TrendsPage() {
                   variant="outline"
                   onClick={() => void runResearch("discover")}
                   disabled={running !== null}
-                  className="h-11 rounded-xl border-border bg-card"
+                  className="h-11 rounded-xl border-orange-300/70 bg-orange-300 text-slate-950 shadow-[0_0_34px_-10px_rgba(251,146,60,0.9)] hover:bg-orange-200 hover:text-slate-950"
                 >
                   {running === "discover" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
                   热点检索
@@ -323,15 +323,15 @@ export default function TrendsPage() {
               </div>
             </div>
             {running ? (
-              <div className="mt-4 flex items-center gap-3 rounded-lg border border-cyan-400/30 bg-cyan-400/5 px-3 py-2.5 text-xs text-cyan-200">
+              <div className="mt-4 flex items-center gap-3 rounded-lg border border-orange-300/40 bg-orange-300/12 px-3 py-2.5 text-xs font-medium text-orange-50">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {running === "discover"
-                  ? "正在直连检索 Reddit / HN / Digg / X 热榜，按热度与源优先级排序…"
-                  : "Agent 正在扫描 Reddit / X / YouTube / HN / Polymarket，多源并行评分中…"}
+                  ? "正在直连检索 X / Google Trends / Google News / HN，按热度与源优先级排序…"
+                  : "Agent 正在调用本地 last30days 深度研究链路，多源聚合与总结中…"}
               </div>
             ) : null}
             {error ? (
-              <div className="mt-4 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <div className="mt-4 rounded-lg border border-red-300/60 bg-red-500/20 px-3 py-2 text-xs font-semibold text-red-100">
                 {error}
               </div>
             ) : null}
@@ -340,10 +340,10 @@ export default function TrendsPage() {
           <div className="mt-6 space-y-4">
             {feed.length === 0 ? (
               <div className="glass-panel rounded-2xl border-dashed py-20 text-center">
-                <Flame className="mx-auto h-8 w-8 text-cyan-300/60" />
-                <p className="mt-4 text-sm font-medium text-foreground">还没有热点数据</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  输入话题开始研究，或点击「发现热点」扫描当前最热的话题。
+                <Flame className="mx-auto h-8 w-8 text-orange-300" />
+                <p className="mt-4 text-sm font-semibold text-white">还没有热点数据</p>
+                <p className="mt-1 text-xs text-slate-300">
+                  输入话题开始研究，或点击「热点检索」扫描当前最热的话题。
                 </p>
               </div>
             ) : (
@@ -354,31 +354,31 @@ export default function TrendsPage() {
                 return (
                   <article
                     key={item.id}
-                    className="glass-panel group rounded-2xl p-5 transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5"
+                    className="glass-panel group rounded-2xl p-5 text-slate-100 transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface ${meta.color}`}>
                           <Icon className="h-3.5 w-3.5" />
                         </span>
-                        <span className="truncate text-xs font-medium text-muted-foreground">
+                        <span className="truncate text-xs font-medium text-slate-300">
                           {item.query.topic}
                         </span>
                         {item.sources.slice(0, 3).map((source) => (
-                          <span key={source} className="rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span key={source} className="rounded-full border border-cyan-200/20 bg-slate-950/55 px-2 py-0.5 font-mono text-[10px] text-slate-200">
                             {sourceMeta(source).label}
                           </span>
                         ))}
-                        <span className="rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                        <span className="rounded-full border border-orange-300/40 bg-orange-300/15 px-2 py-0.5 font-mono text-[10px] uppercase text-orange-200">
                           {item.query.mode === "discover" ? "直连" : "Agent"}
                         </span>
                         {item.momentum ? (
-                          <span className="rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                          <span className="rounded-full border border-cyan-300/40 bg-cyan-300/10 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-200">
                             {item.momentum === "new-this-week" ? "NEW" : "BUILDING"}
                           </span>
                         ) : null}
                       </div>
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      <span className="shrink-0 font-mono text-[10px] text-slate-400">
                         {formatTime(item.createdAt)}
                       </span>
                     </div>
@@ -389,7 +389,7 @@ export default function TrendsPage() {
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="hover:text-cyan-300"
+                          className="text-white underline-offset-4 hover:text-orange-200 hover:underline"
                           onClick={(event) => {
                             event.preventDefault();
                             window.open(item.url ?? "", "_blank", "noopener,noreferrer");
@@ -401,16 +401,16 @@ export default function TrendsPage() {
                         item.title
                       )}
                     </h2>
-                    <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.summary}</p>
+                    <p className="mt-2 text-sm leading-6 text-slate-300">{item.summary}</p>
                     {item.whyHot ? (
-                      <p className="mt-2 flex items-start gap-1.5 text-xs leading-5 text-cyan-300/90">
+                      <p className="mt-2 flex items-start gap-1.5 text-xs font-medium leading-5 text-orange-100">
                         <Zap className="mt-0.5 h-3 w-3 shrink-0" />
                         {item.whyHot}
                       </p>
                     ) : null}
 
                     <div className="mt-4 flex items-center justify-between gap-4 border-t border-border pt-3">
-                      <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] text-slate-300">
                         <span className="flex items-center gap-1.5">
                           <Flame className="h-3 w-3 text-orange-400" />
                           {formatCount(item.engagementTotal)}
@@ -447,7 +447,7 @@ export default function TrendsPage() {
         <aside className="hidden lg:block">
           <div className="sticky top-20 space-y-5">
             <div className="glass-panel rounded-2xl p-4">
-              <div className="hud-label mb-3">PUSH SUBSCRIPTIONS</div>
+              <div className="hud-label mb-3 text-cyan-100/75">PUSH SUBSCRIPTIONS</div>
               <div className="flex gap-2">
                 <Input
                   value={newSubscription}
@@ -456,7 +456,7 @@ export default function TrendsPage() {
                     if (event.key === "Enter") void addSubscription();
                   }}
                   placeholder="订阅话题"
-                  className="h-9 border-border bg-surface text-xs shadow-none"
+                  className="h-9 border-cyan-200/25 bg-slate-950/60 text-xs text-slate-50 shadow-none placeholder:text-slate-400"
                 />
                 <Button size="sm" onClick={() => void addSubscription()} disabled={!newSubscription.trim()} className="h-9 shrink-0">
                   <Bell className="h-3.5 w-3.5" />
@@ -467,7 +467,7 @@ export default function TrendsPage() {
                   <p className="py-4 text-center font-mono text-[11px] text-muted-foreground">暂无订阅</p>
                 ) : (
                   subscriptions.map((subscription) => (
-                    <div key={subscription.id} className="rounded-lg border border-border bg-card p-3">
+                    <div key={subscription.id} className="rounded-lg border border-cyan-200/15 bg-slate-950/50 p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs font-medium">{subscription.topic}</span>
                         <div className="flex shrink-0 gap-1">
@@ -496,7 +496,7 @@ export default function TrendsPage() {
                           </Button>
                         </div>
                       </div>
-                      <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+                      <p className="mt-1 font-mono text-[10px] text-slate-400">
                         {subscription.lastRunAt ? `上次刷新 ${formatTime(subscription.lastRunAt)}` : "未刷新过"}
                       </p>
                     </div>
@@ -507,11 +507,11 @@ export default function TrendsPage() {
 
             {topTopics.length ? (
               <div className="glass-panel rounded-2xl p-4">
-                <div className="hud-label mb-3">TRACKED TOPICS</div>
+                <div className="hud-label mb-3 text-cyan-100/75">TRACKED TOPICS</div>
                 <div className="space-y-2">
                   {topTopics.map(([name, count]) => (
                     <div key={name} className="flex items-center justify-between text-xs">
-                      <span className="truncate text-muted-foreground">{name}</span>
+                      <span className="truncate text-slate-300">{name}</span>
                       <span className="font-mono text-[11px] text-cyan-300">{count}</span>
                     </div>
                   ))}

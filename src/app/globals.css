@@ -86,6 +86,35 @@
       radial-gradient(ellipse 70% 50% at 50% 110%, rgba(34, 211, 238, 0.07), transparent 60%);
   }
 
+  .trend-radar-scene {
+    --background: 222 48% 5%;
+    --foreground: 210 35% 96%;
+    --card: 222 42% 8%;
+    --card-foreground: 210 35% 96%;
+    --popover: 222 42% 8%;
+    --popover-foreground: 210 35% 96%;
+    --primary: 28 96% 55%;
+    --primary-foreground: 222 48% 5%;
+    --secondary: 211 38% 17%;
+    --secondary-foreground: 210 35% 94%;
+    --muted: 215 32% 17%;
+    --muted-foreground: 213 22% 76%;
+    --accent: 29 88% 18%;
+    --accent-foreground: 31 96% 90%;
+    --border: 207 26% 24%;
+    --input: 207 26% 28%;
+    --ring: 28 96% 55%;
+    --wall: #07101b;
+    --surface: #0d1a2b;
+    --content: #122238;
+    --line: rgba(147, 197, 253, 0.10);
+    --line-strong: rgba(147, 197, 253, 0.24);
+    --card-shadow: 0 0 0 1px rgba(251, 146, 60, 0.08), 0 18px 56px -28px rgba(0, 0, 0, 0.88);
+    --card-shadow-hover: 0 0 0 1px rgba(251, 146, 60, 0.28), 0 0 34px -12px rgba(251, 146, 60, 0.35), 0 26px 70px -34px rgba(0, 0, 0, 0.9);
+    --glow: rgba(251, 146, 60, 0.5);
+    color-scheme: dark;
+  }
+
   .tech-scene::before {
     content: "";
     position: absolute;
