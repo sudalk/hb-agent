@@ -41,6 +41,7 @@ export interface TrendFeedItemDTO {
   rank: number;
   title: string;
   summary: string;
+  whyHot: string;
   sources: string[];
   url: string | null;
   engagement: TrendEngagementMap;
