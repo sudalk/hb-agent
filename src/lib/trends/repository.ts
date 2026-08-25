@@ -99,6 +99,38 @@ function mapTrendFeedD1Row(row: TrendFeedD1Row): TrendFeedItemDTO {
   };
 }
 
+function interleaveBySource(items: TrendFeedItemDTO[]): TrendFeedItemDTO[] {
+  const groups = new Map<string, TrendFeedItemDTO[]>();
+  for (const item of items) {
+    const source = item.sources[0] ?? "web";
+    const group = groups.get(source) ?? [];
+    group.push(item);
+    groups.set(source, group);
+  }
+
+  const orderedGroups = Array.from(groups.values()).sort((a, b) => {
+    const aTime = new Date(a[0]?.query.createdAt ?? 0).getTime();
+    const bTime = new Date(b[0]?.query.createdAt ?? 0).getTime();
+    return bTime - aTime;
+  });
+
+  const merged: TrendFeedItemDTO[] = [];
+  let cursor = 0;
+  while (merged.length < items.length) {
+    let advanced = false;
+    for (const group of orderedGroups) {
+      if (cursor < group.length) {
+        merged.push(group[cursor]);
+        advanced = true;
+      }
+    }
+    if (!advanced) break;
+    cursor += 1;
+  }
+
+  return merged;
+}
+
 export async function runTrendPipeline(
   ownerId: string,
   mode: TrendRunMode,
@@ -265,7 +297,7 @@ export async function listTrendFeed(ownerId: string, limit = 60): Promise<TrendF
       ownerId,
       limit,
     );
-    return rows.map(mapTrendFeedD1Row);
+    return interleaveBySource(rows.map(mapTrendFeedD1Row));
   }
 
   const db = await getPrisma();
@@ -277,7 +309,7 @@ export async function listTrendFeed(ownerId: string, limit = 60): Promise<TrendF
     include: { query: { select: { id: true, mode: true, topic: true, status: true, createdAt: true } } },
   });
 
-  return items.map((item) => ({
+  return interleaveBySource(items.map((item) => ({
     id: item.id,
     queryId: item.queryId,
     kind: item.kind,
@@ -301,7 +333,7 @@ export async function listTrendFeed(ownerId: string, limit = 60): Promise<TrendF
       status: item.query.status,
       createdAt: item.query.createdAt.toISOString(),
     },
-  }));
+  })));
 }
 
 export async function listTrendQueries(ownerId: string, limit = 20) {

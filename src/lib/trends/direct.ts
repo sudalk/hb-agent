@@ -574,18 +574,41 @@ async function fetchX(keyword: string, settings: Record<string, string>, env: Re
 }
 
 function mergeAndRank(results: SourceResult[]): TrendItem[] {
-  const items = results.flatMap((result) => result.items);
-  return items
-    .map((item) => {
+  const groups = new Map<string, Array<{ item: TrendItem; score: number }>>();
+
+  for (const result of results) {
+    for (const item of result.items) {
       const source = item.sources[0] ?? "web";
       const ageHours = item.publishedAt ? (Date.now() - new Date(item.publishedAt).getTime()) / 36e5 : 72;
       const freshness = Math.max(0, 1 - ageHours / (DIRECT_WINDOW_DAYS * 24));
       const engagement = Math.log10(1 + item.engagementTotal) / 5;
       const score = sourceWeight(source) * (0.6 + 0.25 * freshness + 0.15 * engagement);
-      return { item, score };
-    })
-    .sort((a, b) => b.score - a.score)
-    .map(({ item, score }, index) => ({ ...item, rank: index + 1, score }));
+      const group = groups.get(source) ?? [];
+      group.push({ item, score });
+      groups.set(source, group);
+    }
+  }
+
+  const orderedGroups = Array.from(groups.values())
+    .map((group) => group.sort((a, b) => b.score - a.score))
+    .sort((a, b) => (b[0]?.score ?? 0) - (a[0]?.score ?? 0));
+
+  const merged: Array<{ item: TrendItem; score: number }> = [];
+  const maxItems = results.reduce((sum, result) => sum + result.items.length, 0);
+  let cursor = 0;
+  while (merged.length < maxItems) {
+    let advanced = false;
+    for (const group of orderedGroups) {
+      if (cursor < group.length) {
+        merged.push(group[cursor]);
+        advanced = true;
+      }
+    }
+    if (!advanced) break;
+    cursor += 1;
+  }
+
+  return merged.map(({ item, score }, index) => ({ ...item, rank: index + 1, score }));
 }
 
 export async function runDirectTrendSearch(topic: string): Promise<TrendReport> {
